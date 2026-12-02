@@ -60,7 +60,7 @@ fn timesConst(u: *const UOp, c: i64) ?*const UOp {
 /// One simplification of u, or null if none applies. (072's rules, on UOps.)
 fn simplifyOnce(g: *Graph, u: *const UOp) Error!?*const UOp {
     // constant folding: an ALU op of literals is a literal
-    if (u.op.isAlu() and u.op != .cast and u.src.len > 0) {
+    if (u.op.isAlu() and u.op != .cast and u.op != .bitcast and u.src.len > 0) {
         var all_const = true;
         var args: [3]f64 = undefined;
         for (u.src, 0..) |s, i| {

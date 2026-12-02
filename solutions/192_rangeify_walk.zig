@@ -99,7 +99,7 @@ const Rangeify = struct {
             i -= 1;
             const x = order[i];
             switch (x.op) {
-                .sink, .constant, .buffer, .param => continue, // no loops of their own
+                .sink, .constant, .buffer, .@"extern", .param => continue, // no loops of their own
                 else => {},
             }
             const users = if (consumers.get(x)) |c| c.items else &.{};
@@ -349,6 +349,7 @@ const Op = enum {
     param, //    an input of a CALL. arg: slot and dtype. src[0]: its shape
     call, //     src[0] is the body, src[1..] are the arguments
     buffer, //   memory that outlives everything. arg: slot and dtype. src[0]: its shape
+    @"extern", // memory handed in from outside, like a C pointer argument. arg as BUFFER's
     alloc, //    memory that lives inside one call, like C's `float a[10]`
     range, //    a loop counter 0, 1, ..., src[0] - 1. arg: its slot (its name)
     end, //      closes the ranges src[1..] around src[0]
@@ -358,6 +359,7 @@ const Op = enum {
     load,
     store, //    writes src[1] into src[0]
     cast,
+    bitcast, //  the same 32 bits, read as another dtype: f32 <-> i32
     recip,
     add,
     mul,
@@ -381,9 +383,13 @@ const Op = enum {
 
     fn isAlu(op: Op) bool {
         return switch (op) {
-            .cast, .recip, .add, .mul, .max, .xor, .shl, .div, .mod, .cmplt, .cmpne, .where => true,
+            .cast, .bitcast, .recip, .add, .mul, .max, .xor, .shl, .div, .mod, .cmplt, .cmpne, .where => true,
             else => false,
         };
+    }
+    /// Memory that a program reads and writes, but doesn't make itself.
+    fn isStorage(op: Op) bool {
+        return op == .buffer or op == .@"extern";
     }
     fn isMovement(op: Op) bool {
         return switch (op) {
@@ -393,7 +399,11 @@ const Op = enum {
     }
 };
 
-const Param = struct { slot: u32, dtype: DType };
+/// Where a PARAM or a buffer lives: GLOBAL memory, or the ALU, as a plain
+/// value (a scalar argument). 10-411 names these in week 2; tinygrad's
+/// AddrSpace also has LOCAL and REG. tinygrad's default is GLOBAL.
+const AddrSpace = enum { GLOBAL, ALU };
+const Param = struct { slot: u32, dtype: DType, space: AddrSpace = .GLOBAL };
 const Reduce = struct { op: Op, pop: u32 };
 
 const Arg = union(enum) {
@@ -435,7 +445,7 @@ fn argBits(a: Arg) u64 {
         .float => |v| @bitCast(v), // by bits: -0.0 and 0.0 are different literals
         .boolean => |v| @intFromBool(v),
         .dtype => |d| @intFromEnum(d),
-        .param => |p| @as(u64, p.slot) << 8 | @intFromEnum(p.dtype),
+        .param => |p| @as(u64, p.slot) << 9 | @as(u64, @intFromEnum(p.space)) << 8 | @intFromEnum(p.dtype),
         .reduce => |r| @as(u64, r.pop) << 8 | @intFromEnum(r.op),
     };
 }
@@ -480,7 +490,7 @@ const Graph = struct {
     fn checkSrcs(g: *Graph, op: Op, src: []const *const UOp) Error!void {
         const ok = switch (op) {
             .constant => src.len == 0,
-            .param, .buffer, .alloc, .range, .cast, .recip, .load => src.len == 1,
+            .param, .buffer, .@"extern", .alloc, .range, .cast, .bitcast, .recip, .load => src.len == 1,
             .add, .mul, .max, .xor, .shl, .div, .mod, .cmplt, .cmpne, .store, .assert, .reshape, .expand, .permute => src.len == 2,
             .where, .pad, .shrink => src.len == 3,
             .index, .after, .end, .stage, .call, .reduce => src.len >= 1,
@@ -540,6 +550,10 @@ const Graph = struct {
     fn buffer(g: *Graph, slot: u32, dtype: DType, size: ?usize) *const UOp {
         const shape: []const usize = if (size) |n| &.{n} else &.{};
         return g.new(.buffer, &.{g.ints(shape)}, .{ .param = .{ .slot = slot, .dtype = dtype } }) catch unreachable;
+    }
+    fn externBuf(g: *Graph, slot: u32, dtype: DType, size: ?usize) *const UOp {
+        const shape: []const usize = if (size) |n| &.{n} else &.{};
+        return g.new(.@"extern", &.{g.ints(shape)}, .{ .param = .{ .slot = slot, .dtype = dtype } }) catch unreachable;
     }
     fn param(g: *Graph, slot: u32, dtype: DType, size: ?usize) *const UOp {
         const shape: []const usize = if (size) |n| &.{n} else &.{};
@@ -602,6 +616,9 @@ const Graph = struct {
     fn cast(g: *Graph, x: *const UOp, dtype: DType) Error!*const UOp {
         return g.new(.cast, &.{x}, .{ .dtype = dtype });
     }
+    fn bitcast(g: *Graph, x: *const UOp, dtype: DType) Error!*const UOp {
+        return g.new(.bitcast, &.{x}, .{ .dtype = dtype });
+    }
 
     // ── movement and reduce ──
     fn reshape(g: *Graph, x: *const UOp, shape: []const usize) Error!*const UOp {
@@ -657,7 +674,7 @@ fn visit(g: *Graph, u: *const UOp, enter_calls: bool, seen: *std.AutoHashMap(*co
 fn shapeOf(g: *Graph, op: Op, src: []const *const UOp, arg: Arg) Error![]const usize {
     switch (op) {
         .constant, .range, .sink, .assert => return &.{},
-        .param, .buffer, .alloc => {
+        .param, .buffer, .@"extern", .alloc => {
             const s = try g.asInts(src[0]);
             if (s.len > 1) return g.fail("buffers are flat: their shape is () or (n,)");
             return s;
@@ -685,7 +702,7 @@ fn shapeOf(g: *Graph, op: Op, src: []const *const UOp, arg: Arg) Error![]const u
             }
             return src[0].shape;
         },
-        .cast, .recip, .load, .store, .after, .end, .call => return src[0].shape,
+        .cast, .bitcast, .recip, .load, .store, .after, .end, .call => return src[0].shape,
         .reshape => {
             const s = try g.asInts(src[1]);
             if (prod(s) != prod(src[0].shape)) return g.fail("RESHAPE can't change the number of elements");
@@ -739,9 +756,17 @@ fn dtypeOf(g: *Graph, op: Op, src: []const *const UOp, arg: Arg) Error!DType {
             .boolean => .bool,
             else => unreachable,
         },
-        .param, .buffer, .alloc => return arg.param.dtype,
+        .param, .buffer, .@"extern", .alloc => return arg.param.dtype,
         .range => return .weakint,
         .cast => return arg.dtype,
+        .bitcast => {
+            // 32 bits in, 32 bits out. A weak literal is committed first (181),
+            // so bitcast 1.0 dtype=i32 reads the bits of the f32 1.0.
+            const from = commit(src[0].dtype);
+            if ((from != .i32 and from != .f32) or (arg.dtype != .i32 and arg.dtype != .f32))
+                return g.fail("BITCAST is between f32 and i32");
+            return arg.dtype;
+        },
         .cmplt, .cmpne => return .bool,
         .where => {
             if (src[0].dtype != .bool) return g.fail("WHERE's condition must be a bool");
@@ -841,6 +866,17 @@ fn castValue(x: f64, to: DType) f64 {
         .i32, .weakint => fit(to, @trunc(x)),
         else => fit(to, x),
     };
+}
+
+/// BITCAST x, an f32 or an i32 (a weak one is committed first, 181), to
+/// `to`: the same 32 bits, read as the other type. (182 has checked the
+/// dtypes.)
+fn bitcastValue(x: f64, from: DType, to: DType) f64 {
+    const bits: u32 = if (commit(from) == .f32)
+        @bitCast(@as(f32, @floatCast(x)))
+    else
+        @bitCast(@as(i32, @intCast(wrapI32(toInt(x)))));
+    return if (to == .f32) @as(f32, @bitCast(bits)) else fromInt(@as(i32, @bitCast(bits)));
 }
 
 const Subst = std.AutoHashMap(*const UOp, *const UOp);
@@ -948,13 +984,13 @@ fn bounds(u: *const UOp) [2]f64 {
     }
 }
 
-/// The buffer an INDEX reads or writes, if it's one: BUFFER, PARAM or
-/// ALLOC, possibly behind AFTERs.
+/// The buffer an INDEX reads or writes, if it's one: BUFFER, EXTERN,
+/// PARAM or ALLOC, possibly behind AFTERs.
 fn memoryOf(u: *const UOp) ?*const UOp {
     var m = u;
     while (m.op == .after) m = m.src[0];
     return switch (m.op) {
-        .buffer, .param, .alloc => m,
+        .buffer, .@"extern", .param, .alloc => m,
         else => null,
     };
 }
@@ -1018,7 +1054,7 @@ fn timesConst(u: *const UOp, c: i64) ?*const UOp {
 /// One simplification of u, or null if none applies. (072's rules, on UOps.)
 fn simplifyOnce(g: *Graph, u: *const UOp) Error!?*const UOp {
     // constant folding: an ALU op of literals is a literal
-    if (u.op.isAlu() and u.op != .cast and u.src.len > 0) {
+    if (u.op.isAlu() and u.op != .cast and u.op != .bitcast and u.src.len > 0) {
         var all_const = true;
         var args: [3]f64 = undefined;
         for (u.src, 0..) |s, i| {

@@ -307,6 +307,7 @@ const Op = enum {
     param, //    an input of a CALL. arg: slot and dtype. src[0]: its shape
     call, //     src[0] is the body, src[1..] are the arguments
     buffer, //   memory that outlives everything. arg: slot and dtype. src[0]: its shape
+    @"extern", // memory handed in from outside, like a C pointer argument. arg as BUFFER's
     alloc, //    memory that lives inside one call, like C's `float a[10]`
     range, //    a loop counter 0, 1, ..., src[0] - 1. arg: its slot (its name)
     end, //      closes the ranges src[1..] around src[0]
@@ -316,6 +317,7 @@ const Op = enum {
     load,
     store, //    writes src[1] into src[0]
     cast,
+    bitcast, //  the same 32 bits, read as another dtype: f32 <-> i32
     recip,
     add,
     mul,
@@ -339,9 +341,13 @@ const Op = enum {
 
     fn isAlu(op: Op) bool {
         return switch (op) {
-            .cast, .recip, .add, .mul, .max, .xor, .shl, .div, .mod, .cmplt, .cmpne, .where => true,
+            .cast, .bitcast, .recip, .add, .mul, .max, .xor, .shl, .div, .mod, .cmplt, .cmpne, .where => true,
             else => false,
         };
+    }
+    /// Memory that a program reads and writes, but doesn't make itself.
+    fn isStorage(op: Op) bool {
+        return op == .buffer or op == .@"extern";
     }
     fn isMovement(op: Op) bool {
         return switch (op) {
@@ -351,7 +357,11 @@ const Op = enum {
     }
 };
 
-const Param = struct { slot: u32, dtype: DType };
+/// Where a PARAM or a buffer lives: GLOBAL memory, or the ALU, as a plain
+/// value (a scalar argument). 10-411 names these in week 2; tinygrad's
+/// AddrSpace also has LOCAL and REG. tinygrad's default is GLOBAL.
+const AddrSpace = enum { GLOBAL, ALU };
+const Param = struct { slot: u32, dtype: DType, space: AddrSpace = .GLOBAL };
 const Reduce = struct { op: Op, pop: u32 };
 
 const Arg = union(enum) {
@@ -393,7 +403,7 @@ fn argBits(a: Arg) u64 {
         .float => |v| @bitCast(v), // by bits: -0.0 and 0.0 are different literals
         .boolean => |v| @intFromBool(v),
         .dtype => |d| @intFromEnum(d),
-        .param => |p| @as(u64, p.slot) << 8 | @intFromEnum(p.dtype),
+        .param => |p| @as(u64, p.slot) << 9 | @as(u64, @intFromEnum(p.space)) << 8 | @intFromEnum(p.dtype),
         .reduce => |r| @as(u64, r.pop) << 8 | @intFromEnum(r.op),
     };
 }
@@ -438,7 +448,7 @@ const Graph = struct {
     fn checkSrcs(g: *Graph, op: Op, src: []const *const UOp) Error!void {
         const ok = switch (op) {
             .constant => src.len == 0,
-            .param, .buffer, .alloc, .range, .cast, .recip, .load => src.len == 1,
+            .param, .buffer, .@"extern", .alloc, .range, .cast, .bitcast, .recip, .load => src.len == 1,
             .add, .mul, .max, .xor, .shl, .div, .mod, .cmplt, .cmpne, .store, .assert, .reshape, .expand, .permute => src.len == 2,
             .where, .pad, .shrink => src.len == 3,
             .index, .after, .end, .stage, .call, .reduce => src.len >= 1,
@@ -498,6 +508,10 @@ const Graph = struct {
     fn buffer(g: *Graph, slot: u32, dtype: DType, size: ?usize) *const UOp {
         const shape: []const usize = if (size) |n| &.{n} else &.{};
         return g.new(.buffer, &.{g.ints(shape)}, .{ .param = .{ .slot = slot, .dtype = dtype } }) catch unreachable;
+    }
+    fn externBuf(g: *Graph, slot: u32, dtype: DType, size: ?usize) *const UOp {
+        const shape: []const usize = if (size) |n| &.{n} else &.{};
+        return g.new(.@"extern", &.{g.ints(shape)}, .{ .param = .{ .slot = slot, .dtype = dtype } }) catch unreachable;
     }
     fn param(g: *Graph, slot: u32, dtype: DType, size: ?usize) *const UOp {
         const shape: []const usize = if (size) |n| &.{n} else &.{};
@@ -560,6 +574,9 @@ const Graph = struct {
     fn cast(g: *Graph, x: *const UOp, dtype: DType) Error!*const UOp {
         return g.new(.cast, &.{x}, .{ .dtype = dtype });
     }
+    fn bitcast(g: *Graph, x: *const UOp, dtype: DType) Error!*const UOp {
+        return g.new(.bitcast, &.{x}, .{ .dtype = dtype });
+    }
 
     // ── movement and reduce ──
     fn reshape(g: *Graph, x: *const UOp, shape: []const usize) Error!*const UOp {
@@ -615,7 +632,7 @@ fn visit(g: *Graph, u: *const UOp, enter_calls: bool, seen: *std.AutoHashMap(*co
 fn shapeOf(g: *Graph, op: Op, src: []const *const UOp, arg: Arg) Error![]const usize {
     switch (op) {
         .constant, .range, .sink, .assert => return &.{},
-        .param, .buffer, .alloc => {
+        .param, .buffer, .@"extern", .alloc => {
             const s = try g.asInts(src[0]);
             if (s.len > 1) return g.fail("buffers are flat: their shape is () or (n,)");
             return s;
@@ -643,7 +660,7 @@ fn shapeOf(g: *Graph, op: Op, src: []const *const UOp, arg: Arg) Error![]const u
             }
             return src[0].shape;
         },
-        .cast, .recip, .load, .store, .after, .end, .call => return src[0].shape,
+        .cast, .bitcast, .recip, .load, .store, .after, .end, .call => return src[0].shape,
         .reshape => {
             const s = try g.asInts(src[1]);
             if (prod(s) != prod(src[0].shape)) return g.fail("RESHAPE can't change the number of elements");
@@ -697,9 +714,17 @@ fn dtypeOf(g: *Graph, op: Op, src: []const *const UOp, arg: Arg) Error!DType {
             .boolean => .bool,
             else => unreachable,
         },
-        .param, .buffer, .alloc => return arg.param.dtype,
+        .param, .buffer, .@"extern", .alloc => return arg.param.dtype,
         .range => return .weakint,
         .cast => return arg.dtype,
+        .bitcast => {
+            // 32 bits in, 32 bits out. A weak literal is committed first (181),
+            // so bitcast 1.0 dtype=i32 reads the bits of the f32 1.0.
+            const from = commit(src[0].dtype);
+            if ((from != .i32 and from != .f32) or (arg.dtype != .i32 and arg.dtype != .f32))
+                return g.fail("BITCAST is between f32 and i32");
+            return arg.dtype;
+        },
         .cmplt, .cmpne => return .bool,
         .where => {
             if (src[0].dtype != .bool) return g.fail("WHERE's condition must be a bool");
@@ -799,6 +824,17 @@ fn castValue(x: f64, to: DType) f64 {
         .i32, .weakint => fit(to, @trunc(x)),
         else => fit(to, x),
     };
+}
+
+/// BITCAST x, an f32 or an i32 (a weak one is committed first, 181), to
+/// `to`: the same 32 bits, read as the other type. (182 has checked the
+/// dtypes.)
+fn bitcastValue(x: f64, from: DType, to: DType) f64 {
+    const bits: u32 = if (commit(from) == .f32)
+        @bitCast(@as(f32, @floatCast(x)))
+    else
+        @bitCast(@as(i32, @intCast(wrapI32(toInt(x)))));
+    return if (to == .f32) @as(f32, @bitCast(bits)) else fromInt(@as(i32, @bitCast(bits)));
 }
 
 const Subst = std.AutoHashMap(*const UOp, *const UOp);
@@ -906,13 +942,13 @@ fn bounds(u: *const UOp) [2]f64 {
     }
 }
 
-/// The buffer an INDEX reads or writes, if it's one: BUFFER, PARAM or
-/// ALLOC, possibly behind AFTERs.
+/// The buffer an INDEX reads or writes, if it's one: BUFFER, EXTERN,
+/// PARAM or ALLOC, possibly behind AFTERs.
 fn memoryOf(u: *const UOp) ?*const UOp {
     var m = u;
     while (m.op == .after) m = m.src[0];
     return switch (m.op) {
-        .buffer, .param, .alloc => m,
+        .buffer, .@"extern", .param, .alloc => m,
         else => null,
     };
 }
@@ -1032,8 +1068,8 @@ fn literal(g: *Graph, text: []const u8) ?*const UOp {
     return g.float(std.fmt.parseFloat(f64, text) catch return null);
 }
 
-/// key=value args. tinygrad has more (name, addrspace, device, ...).
-const Args = struct { slot: ?i64 = null, dtype: ?DType = null, op: ?Op = null, pop: ?i64 = null };
+/// key=value args. tinygrad has more (name, device, axis, ...).
+const Args = struct { slot: ?i64 = null, dtype: ?DType = null, op: ?Op = null, pop: ?i64 = null, space: ?AddrSpace = null };
 
 const Names = std.StringHashMap(?*const UOp);
 
@@ -1150,6 +1186,9 @@ const Parser = struct {
         } else if (std.mem.eql(u8, key, "dtype")) {
             if (args.dtype != null) return p.g.fail("an arg was given twice");
             args.dtype = std.meta.stringToEnum(DType, v) orelse return p.g.fail("unknown dtype");
+        } else if (std.mem.eql(u8, key, "addrspace")) {
+            if (args.space != null) return p.g.fail("an arg was given twice");
+            args.space = std.meta.stringToEnum(AddrSpace, v) orelse return p.g.fail("unknown addrspace");
         } else if (std.mem.eql(u8, key, "op")) {
             if (args.op != null) return p.g.fail("an arg was given twice");
             args.op = std.meta.stringToEnum(Op, v) orelse return p.g.fail("unknown op");
@@ -1159,30 +1198,34 @@ const Parser = struct {
     fn build(p: *Parser, op: Op, srcs: []const *const UOp, args: Args) Error!*const UOp {
         const g = p.g;
         const arg: Arg = switch (op) {
-            .buffer, .param, .alloc => blk: {
+            .buffer, .@"extern", .param, .alloc => blk: {
                 if (srcs.len != 1) return g.fail("a buffer has one src: its shape");
                 const slot = args.slot orelse return g.fail("a buffer needs slot=");
                 const dtype = args.dtype orelse return g.fail("a buffer needs dtype=");
                 if (args.op != null or args.pop != null) return g.fail("unknown arg");
-                break :blk .{ .param = .{ .slot = std.math.cast(u32, slot) orelse return g.fail("slot= out of range"), .dtype = dtype } };
+                break :blk .{ .param = .{
+                    .slot = std.math.cast(u32, slot) orelse return g.fail("slot= out of range"),
+                    .dtype = dtype,
+                    .space = args.space orelse .GLOBAL,
+                } };
             },
             .range => blk: {
                 const slot = args.slot orelse return g.fail("a range needs slot=");
-                if (args.dtype != null or args.op != null or args.pop != null) return g.fail("unknown arg");
+                if (args.dtype != null or args.op != null or args.pop != null or args.space != null) return g.fail("unknown arg");
                 break :blk .{ .int = slot };
             },
             .reduce => blk: {
                 const rop = args.op orelse return g.fail("a reduce needs op=");
-                if (args.slot != null or args.dtype != null) return g.fail("unknown arg");
+                if (args.slot != null or args.dtype != null or args.space != null) return g.fail("unknown arg");
                 break :blk .{ .reduce = .{ .op = rop, .pop = std.math.cast(u32, args.pop orelse 0) orelse return g.fail("pop= out of range") } };
             },
-            .cast => blk: {
+            .cast, .bitcast => blk: {
                 const dtype = args.dtype orelse return g.fail("a cast needs dtype=");
-                if (args.slot != null or args.op != null or args.pop != null) return g.fail("unknown arg");
+                if (args.slot != null or args.op != null or args.pop != null or args.space != null) return g.fail("unknown arg");
                 break :blk .{ .dtype = dtype };
             },
             else => blk: {
-                if (args.slot != null or args.dtype != null or args.op != null or args.pop != null) return g.fail("unknown arg");
+                if (args.slot != null or args.dtype != null or args.op != null or args.pop != null or args.space != null) return g.fail("unknown arg");
                 break :blk .none;
             },
         };
@@ -1250,9 +1293,13 @@ fn writeSrc(u: *const UOp, ids: *const Ids, w: *std.Io.Writer) std.Io.Writer.Err
 
 fn writeArgs(u: *const UOp, w: *std.Io.Writer) std.Io.Writer.Error!void {
     switch (u.op) {
-        .buffer, .param, .alloc => try w.print(" slot={d} dtype={s}", .{ u.arg.param.slot, @tagName(u.arg.param.dtype) }),
+        .buffer, .@"extern", .param, .alloc => {
+            try w.print(" slot={d} dtype={s}", .{ u.arg.param.slot, @tagName(u.arg.param.dtype) });
+            // GLOBAL is the default, so only ALU is written
+            if (u.arg.param.space != .GLOBAL) try w.print(" addrspace={s}", .{@tagName(u.arg.param.space)});
+        },
         .range => try w.print(" slot={d}", .{u.arg.int}),
-        .cast => try w.print(" dtype={s}", .{@tagName(u.arg.dtype)}),
+        .cast, .bitcast => try w.print(" dtype={s}", .{@tagName(u.arg.dtype)}),
         .reduce => {
             try w.print(" op={s}", .{@tagName(u.arg.reduce.op)});
             if (u.arg.reduce.pop != 0) try w.print(" pop={d}", .{u.arg.reduce.pop});
@@ -1325,7 +1372,7 @@ const Interp = struct {
         return err;
     }
 
-    /// The numbers of a BUFFER or ALLOC: zeros, the first time.
+    /// The numbers of a BUFFER, EXTERN or ALLOC: zeros, the first time.
     fn storage(it: *Interp, buf: *const UOp) []f64 {
         const gop = it.memory.getOrPut(buf) catch @panic("out of memory");
         if (!gop.found_existing) {
@@ -1418,7 +1465,7 @@ const Interp = struct {
     /// Where a read or write of u goes, or null if u isn't memory at all.
     fn place(it: *Interp, u: *const UOp) RunError!?Place {
         switch (u.op) {
-            .buffer, .alloc => return .{ .buf = u, .mem = it.storage(u), .offset = 0, .whole = true },
+            .buffer, .@"extern", .alloc => return .{ .buf = u, .mem = it.storage(u), .offset = 0, .whole = true },
             .after => {
                 for (u.src[1..]) |dep| _ = try it.eval(dep); // the stores happen first
                 return it.place(u.src[0]);
@@ -1477,7 +1524,7 @@ const Interp = struct {
             },
             .param => return it.fail(error.Unbound, "a PARAM outside its CALL"),
             .call => return it.eval(try inlineCall(it.g, u)),
-            .buffer, .alloc, .after, .load => {
+            .buffer, .@"extern", .alloc, .after, .load => {
                 const target = if (u.op == .load) u.src[0] else u;
                 if (try it.place(target)) |p| return it.read(p);
                 // not memory (place() has run an AFTER's deps): the value underneath
@@ -1542,7 +1589,7 @@ const Interp = struct {
                 }
                 return it.elementwise(u);
             },
-            .cast, .recip, .add, .mul, .max, .xor, .shl, .div, .mod, .cmplt, .cmpne => return it.elementwise(u),
+            .cast, .bitcast, .recip, .add, .mul, .max, .xor, .shl, .div, .mod, .cmplt, .cmpne => return it.elementwise(u),
 
             .reshape, .expand, .permute, .pad, .shrink => return evalMovement(it, u, try it.eval(u.src[0])),
             .reduce => return evalReduce(it, u),
@@ -1573,7 +1620,11 @@ const Interp = struct {
         for (v.data, 0..) |*d, j| {
             var args: [3]f64 = undefined;
             for (srcs[0..u.src.len], 0..) |s, i| args[i] = s.data[j];
-            d.* = if (u.op == .cast) castValue(args[0], u.dtype) else execAlu(u.op, u.dtype, args[0..u.src.len]);
+            d.* = switch (u.op) {
+                .cast => castValue(args[0], u.dtype),
+                .bitcast => bitcastValue(args[0], u.src[0].dtype, u.dtype),
+                else => execAlu(u.op, u.dtype, args[0..u.src.len]),
+            };
         }
         return v;
     }
@@ -1754,7 +1805,7 @@ fn timesConst(u: *const UOp, c: i64) ?*const UOp {
 /// One simplification of u, or null if none applies. (072's rules, on UOps.)
 fn simplifyOnce(g: *Graph, u: *const UOp) Error!?*const UOp {
     // constant folding: an ALU op of literals is a literal
-    if (u.op.isAlu() and u.op != .cast and u.src.len > 0) {
+    if (u.op.isAlu() and u.op != .cast and u.op != .bitcast and u.src.len > 0) {
         var all_const = true;
         var args: [3]f64 = undefined;
         for (u.src, 0..) |s, i| {
@@ -1943,7 +1994,7 @@ const Rangeify = struct {
             i -= 1;
             const x = order[i];
             switch (x.op) {
-                .sink, .constant, .buffer, .param => continue, // no loops of their own
+                .sink, .constant, .buffer, .@"extern", .param => continue, // no loops of their own
                 else => {},
             }
             const users = if (consumers.get(x)) |c| c.items else &.{};
@@ -2041,7 +2092,7 @@ const Lower = struct {
         const g = lw.g;
         switch (x.op) {
             .constant => return x,
-            .buffer => return element(g, x, idx, x.shape),
+            .buffer, .@"extern" => return element(g, x, idx, x.shape),
             .stack => {
                 // pick a src by the leading index: a chain of WHEREs (tinygrad builds a tree)
                 var v = try lw.at(x.src[x.src.len - 1], idx[1..]);
@@ -2132,7 +2183,7 @@ fn keepBuffer(rf: *Rangeify, x: *const UOp) bool {
     while (stack.pop()) |u| {
         if (seen.contains(u)) continue;
         seen.put(u, {}) catch @panic("out of memory");
-        if (u != x and (u.op == .buffer or rf.realize.contains(u))) {
+        if (u != x and (u.op.isStorage() or rf.realize.contains(u))) {
             buffers.put(u, {}) catch @panic("out of memory");
             continue;
         }
@@ -2144,7 +2195,7 @@ fn keepBuffer(rf: *Rangeify, x: *const UOp) bool {
     // a reduce that reads a buffer is a whole loop: don't redo it per element
     for (reduces.items) |r| {
         for (toposort(g, r, false)) |u| {
-            if (u != x and (u.op == .buffer or rf.realize.contains(u))) return true;
+            if (u != x and (u.op.isStorage() or rf.realize.contains(u))) return true;
         }
     }
     return false;
@@ -2183,7 +2234,7 @@ fn toCall(g: *Graph, kernel: *const UOp) Error!*const UOp {
     kernelNodes(g, kernel, &seen, &nodes);
     for (nodes.items) |u| {
         switch (u.op) {
-            .buffer, .alloc => {
+            .buffer, .@"extern", .alloc => {
                 if (slot_of.contains(u)) continue;
                 const slot: u32 = @intCast(args.items.len);
                 slot_of.put(u, slot) catch @panic("out of memory");

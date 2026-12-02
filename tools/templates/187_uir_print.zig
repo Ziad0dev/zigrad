@@ -19,9 +19,10 @@
 // as "100" would be parsed as the int 100, a weakint (181). So a float
 // that has no '.', 'e', "inf" or "nan" in its digits gets a ".0".
 //
-// Args, in tinygrad's order: a buffer's `slot=0 dtype=f32`, a range's
-// `slot=0`, a reduce's `op=add`, plus ` pop=n` only when n isn't 0, and a
-// cast's `dtype=i32`.
+// Args, in tinygrad's order: a buffer's `slot=0 dtype=f32` (plus
+// `addrspace=ALU` when it isn't the default, GLOBAL), a range's `slot=0`,
+// a reduce's `op=add`, plus ` pop=n` only when n isn't 0, and a cast's or
+// bitcast's `dtype=i32`.
 //
 // Since UOps are hash-consed, parse(print(x)) is x itself: the very same
 // pointer. That's the test.
@@ -77,9 +78,13 @@ fn writeSrc(u: *const UOp, ids: *const Ids, w: *std.Io.Writer) std.Io.Writer.Err
 
 fn writeArgs(u: *const UOp, w: *std.Io.Writer) std.Io.Writer.Error!void {
     switch (u.op) {
-        .buffer, .param, .alloc => try w.print(" slot={d} dtype={s}", .{ u.arg.param.slot, @tagName(u.arg.param.dtype) }),
+        .buffer, .@"extern", .param, .alloc => {
+            try w.print(" slot={d} dtype={s}", .{ u.arg.param.slot, @tagName(u.arg.param.dtype) });
+            // GLOBAL is the default, so only ALU is written
+            if (u.arg.param.space != .GLOBAL) try w.print(" addrspace={s}", .{@tagName(u.arg.param.space)});
+        },
         .range => try w.print(" slot={d}", .{u.arg.int}),
-        .cast => try w.print(" dtype={s}", .{@tagName(u.arg.dtype)}),
+        .cast, .bitcast => try w.print(" dtype={s}", .{@tagName(u.arg.dtype)}),
         .reduce => {
             try w.print(" op={s}", .{@tagName(u.arg.reduce.op)});
             if (⟪u.arg.reduce.pop != 0|||???⟫) try w.print(" pop={d}", .{u.arg.reduce.pop});
@@ -125,22 +130,42 @@ test "week 3, printed the way tinygrad prints it" {
     defer arena.deinit();
     var g = Graph.init(arena.allocator());
     const root = try parseUir(&g,
-        \\%buf = buffer 3 slot=0 dtype=i32
+        \\%buf = extern 3 slot=0 dtype=f32
         \\%i = range 3 slot=0
-        \\%write = store (index %buf %i) %i
+        \\%write = store (index %buf %i) (cast %i dtype=f32)
         \\%done = end %write %i
-        \\%test = assert (after %buf %done) [0 1 2]
+        \\%test = assert (after %buf %done) [0.0 1.0 2.0]
     );
     try t.expectEqualStrings(
-        \\%0 = buffer 3 slot=0 dtype=i32
+        \\%0 = extern 3 slot=0 dtype=f32
         \\%1 = range 3 slot=0
         \\%2 = index %0 %1
-        \\%3 = store %2 %1
-        \\%4 = end %3 %1
-        \\%5 = after %0 %4
-        \\%6 = assert %5 [0 1 2]
+        \\%3 = cast %1 dtype=f32
+        \\%4 = store %2 %3
+        \\%5 = end %4 %1
+        \\%6 = after %0 %5
+        \\%7 = assert %6 [0.0 1.0 2.0]
         \\
     , try printed(&g, root));
+}
+
+test "week 1's scalar PARAM, in the ALU" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    var g = Graph.init(arena.allocator());
+    const root = try parseUir(&g,
+        \\%x = param [] slot=0 dtype=i32 addrspace=ALU
+        \\%v = call (add %x %x) 3
+        \\%t = assert %v 6
+    );
+    try t.expectEqualStrings(
+        \\%0 = param [] slot=0 dtype=i32 addrspace=ALU
+        \\%1 = add %0 %0
+        \\%2 = call %1 3
+        \\%3 = assert %2 6
+        \\
+    , try printed(&g, root));
+    try t.expectEqualStrings("%0 = param 4 slot=1 dtype=f32\n", try printed(&g, g.param(1, .f32, 4)));
 }
 
 test "args and literals" {
@@ -173,6 +198,8 @@ test "parse(print(x)) is x" {
         "%m = reshape [1 2 3 4] [2 2]\n%tr = permute %m [1 0]\n%test = assert (index %tr 1 0) 2",
         "%x = pad (shrink [1.5 2.5 3.5] [1] [2]) [1] [4]\n%y = where (cmplt %x (expand 2.0 4)) %x (expand 0.1 4)",
         "%b = buffer 8 slot=2 dtype=f32\n%c = cast (load (index %b 3)) dtype=i32\n%d = add %c 0x10",
+        "%e = extern [] slot=1 dtype=i32\n%f = bitcast (load %e) dtype=f32\n%g = bitcast 1.5 dtype=i32",
+        "%x = param [] slot=0 dtype=i32 addrspace=ALU\n%y = param [] slot=0 dtype=i32\n%s = add %x %y",
         // numbers at the ends of what an f64 can hold
         "%big = add 1e300 2.5\n%tiny = mul 1e-300 -1e-300\n%n = add -1.7976931348623157e308 5e-324",
     };

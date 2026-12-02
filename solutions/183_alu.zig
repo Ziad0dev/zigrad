@@ -30,14 +30,24 @@
 //   bool         stays 0 or 1: true + true is true (an OR), true * false is
 //                false (an AND).
 //   RECIP        1/x, where 1/0 is inf (and 1/-0.0 is -inf), never an error.
+//   BITCAST      keeps the 32 bits and reads them as the other dtype:
+//                bitcast 1.0 dtype=i32 is 1065353216 (0x3f800000), and
+//                bitcast -2147483648 dtype=f32 is -0.0. C does it with a
+//                memcpy or a union; a pointer cast breaks C's aliasing rules.
 //   CMPLT, CMPNE give a bool. WHERE(c, a, b) is a if c, else b.
 //   CAST         to an int truncates toward zero, like C; to bool is x != 0.
+//
+// 10-411 adds these by week. Week 1 has bool and i32 only, and its CAST is
+// only between int and bool. Floats come in week 3 (the gist's revision of
+// November 25, 2026): f32, RECIP ("there's no recip before floats") and
+// BITCAST. tinygrad has them all at once, and so does this exercise.
 //
 // We keep every value as an f64. i32s and bools fit exactly, so one
 // representation does for all of them, and the dtype says how to read it.
 // Integer ops convert to i64 first, so nothing is lost on the way.
 //
-// YOUR TASK: floor division and modulo, the i32 wrap, and f32 rounding.
+// YOUR TASK: floor division and modulo, the i32 wrap, f32 rounding, and
+// BITCAST's two reinterpretations.
 //
 const std = @import("std");
 
@@ -114,6 +124,17 @@ fn castValue(x: f64, to: DType) f64 {
         .i32, .weakint => fit(to, @trunc(x)),
         else => fit(to, x),
     };
+}
+
+/// BITCAST x, an f32 or an i32 (a weak one is committed first, 181), to
+/// `to`: the same 32 bits, read as the other type. (182 has checked the
+/// dtypes.)
+fn bitcastValue(x: f64, from: DType, to: DType) f64 {
+    const bits: u32 = if (commit(from) == .f32)
+        @bitCast(@as(f32, @floatCast(x)))
+    else
+        @bitCast(@as(i32, @intCast(wrapI32(toInt(x)))));
+    return if (to == .f32) @as(f32, @bitCast(bits)) else fromInt(@as(i32, @bitCast(bits)));
 }
 
 const t = std.testing;
@@ -195,6 +216,33 @@ test "casts" {
     _ = castValue(-1e300, .i32);
 }
 
+test "bitcasts keep the bits" {
+    try t.expectEqual(1065353216, bitcastValue(1.0, .f32, .i32)); // 0x3f800000
+    try t.expectEqual(-1073741824, bitcastValue(-2.0, .f32, .i32)); // 0xc0000000
+    try t.expectEqual(1065353216, bitcastValue(1.0, .weakfloat, .i32)); // committed to f32
+    try t.expectEqual(1.0, bitcastValue(1065353216, .i32, .f32));
+    try t.expectEqual(1.0, bitcastValue(1065353216, .weakint, .f32));
+    try t.expectEqual(std.math.inf(f64), bitcastValue(0x7f800000, .i32, .f32));
+    const minus_zero = bitcastValue(-2147483648, .i32, .f32);
+    try t.expect(minus_zero == 0 and std.math.signbit(minus_zero));
+    try t.expectEqual(-2147483648, bitcastValue(-0.0, .f32, .i32));
+    try t.expect(std.math.isNan(bitcastValue(-1, .i32, .f32))); // 0xffffffff is a NaN
+    // the smallest f32 there is, a denormal: just the lowest bit
+    try t.expectEqual(@as(f64, std.math.floatTrueMin(f32)), bitcastValue(1, .i32, .f32));
+    // to its own type, nothing changes
+    try t.expectEqual(7, bitcastValue(7, .i32, .i32));
+    try t.expectEqual(0.5, bitcastValue(0.5, .f32, .f32));
+    // there and back, for i32s that aren't NaN patterns
+    var prng = std.Random.DefaultPrng.init(411);
+    for (0..1000) |_| {
+        const i: i64 = prng.random().int(i32);
+        const f = bitcastValue(@floatFromInt(i), .i32, .f32);
+        if (std.math.isNan(f)) continue;
+        try t.expectEqual(@as(f64, @floatFromInt(i)), bitcastValue(f, .f32, .i32));
+        try t.expectEqual(@as(f64, @as(f32, @bitCast(@as(i32, @intCast(i))))), f);
+    }
+}
+
 // ─── Finished code from earlier exercises ─────────────────────────────
 //
 // Everything below is code you finished in earlier exercises, pasted in
@@ -267,6 +315,7 @@ const Op = enum {
     param, //    an input of a CALL. arg: slot and dtype. src[0]: its shape
     call, //     src[0] is the body, src[1..] are the arguments
     buffer, //   memory that outlives everything. arg: slot and dtype. src[0]: its shape
+    @"extern", // memory handed in from outside, like a C pointer argument. arg as BUFFER's
     alloc, //    memory that lives inside one call, like C's `float a[10]`
     range, //    a loop counter 0, 1, ..., src[0] - 1. arg: its slot (its name)
     end, //      closes the ranges src[1..] around src[0]
@@ -276,6 +325,7 @@ const Op = enum {
     load,
     store, //    writes src[1] into src[0]
     cast,
+    bitcast, //  the same 32 bits, read as another dtype: f32 <-> i32
     recip,
     add,
     mul,
@@ -299,9 +349,13 @@ const Op = enum {
 
     fn isAlu(op: Op) bool {
         return switch (op) {
-            .cast, .recip, .add, .mul, .max, .xor, .shl, .div, .mod, .cmplt, .cmpne, .where => true,
+            .cast, .bitcast, .recip, .add, .mul, .max, .xor, .shl, .div, .mod, .cmplt, .cmpne, .where => true,
             else => false,
         };
+    }
+    /// Memory that a program reads and writes, but doesn't make itself.
+    fn isStorage(op: Op) bool {
+        return op == .buffer or op == .@"extern";
     }
     fn isMovement(op: Op) bool {
         return switch (op) {
@@ -311,7 +365,11 @@ const Op = enum {
     }
 };
 
-const Param = struct { slot: u32, dtype: DType };
+/// Where a PARAM or a buffer lives: GLOBAL memory, or the ALU, as a plain
+/// value (a scalar argument). 10-411 names these in week 2; tinygrad's
+/// AddrSpace also has LOCAL and REG. tinygrad's default is GLOBAL.
+const AddrSpace = enum { GLOBAL, ALU };
+const Param = struct { slot: u32, dtype: DType, space: AddrSpace = .GLOBAL };
 const Reduce = struct { op: Op, pop: u32 };
 
 const Arg = union(enum) {
@@ -353,7 +411,7 @@ fn argBits(a: Arg) u64 {
         .float => |v| @bitCast(v), // by bits: -0.0 and 0.0 are different literals
         .boolean => |v| @intFromBool(v),
         .dtype => |d| @intFromEnum(d),
-        .param => |p| @as(u64, p.slot) << 8 | @intFromEnum(p.dtype),
+        .param => |p| @as(u64, p.slot) << 9 | @as(u64, @intFromEnum(p.space)) << 8 | @intFromEnum(p.dtype),
         .reduce => |r| @as(u64, r.pop) << 8 | @intFromEnum(r.op),
     };
 }
@@ -398,7 +456,7 @@ const Graph = struct {
     fn checkSrcs(g: *Graph, op: Op, src: []const *const UOp) Error!void {
         const ok = switch (op) {
             .constant => src.len == 0,
-            .param, .buffer, .alloc, .range, .cast, .recip, .load => src.len == 1,
+            .param, .buffer, .@"extern", .alloc, .range, .cast, .bitcast, .recip, .load => src.len == 1,
             .add, .mul, .max, .xor, .shl, .div, .mod, .cmplt, .cmpne, .store, .assert, .reshape, .expand, .permute => src.len == 2,
             .where, .pad, .shrink => src.len == 3,
             .index, .after, .end, .stage, .call, .reduce => src.len >= 1,
@@ -458,6 +516,10 @@ const Graph = struct {
     fn buffer(g: *Graph, slot: u32, dtype: DType, size: ?usize) *const UOp {
         const shape: []const usize = if (size) |n| &.{n} else &.{};
         return g.new(.buffer, &.{g.ints(shape)}, .{ .param = .{ .slot = slot, .dtype = dtype } }) catch unreachable;
+    }
+    fn externBuf(g: *Graph, slot: u32, dtype: DType, size: ?usize) *const UOp {
+        const shape: []const usize = if (size) |n| &.{n} else &.{};
+        return g.new(.@"extern", &.{g.ints(shape)}, .{ .param = .{ .slot = slot, .dtype = dtype } }) catch unreachable;
     }
     fn param(g: *Graph, slot: u32, dtype: DType, size: ?usize) *const UOp {
         const shape: []const usize = if (size) |n| &.{n} else &.{};
@@ -520,6 +582,9 @@ const Graph = struct {
     fn cast(g: *Graph, x: *const UOp, dtype: DType) Error!*const UOp {
         return g.new(.cast, &.{x}, .{ .dtype = dtype });
     }
+    fn bitcast(g: *Graph, x: *const UOp, dtype: DType) Error!*const UOp {
+        return g.new(.bitcast, &.{x}, .{ .dtype = dtype });
+    }
 
     // ── movement and reduce ──
     fn reshape(g: *Graph, x: *const UOp, shape: []const usize) Error!*const UOp {
@@ -575,7 +640,7 @@ fn visit(g: *Graph, u: *const UOp, enter_calls: bool, seen: *std.AutoHashMap(*co
 fn shapeOf(g: *Graph, op: Op, src: []const *const UOp, arg: Arg) Error![]const usize {
     switch (op) {
         .constant, .range, .sink, .assert => return &.{},
-        .param, .buffer, .alloc => {
+        .param, .buffer, .@"extern", .alloc => {
             const s = try g.asInts(src[0]);
             if (s.len > 1) return g.fail("buffers are flat: their shape is () or (n,)");
             return s;
@@ -603,7 +668,7 @@ fn shapeOf(g: *Graph, op: Op, src: []const *const UOp, arg: Arg) Error![]const u
             }
             return src[0].shape;
         },
-        .cast, .recip, .load, .store, .after, .end, .call => return src[0].shape,
+        .cast, .bitcast, .recip, .load, .store, .after, .end, .call => return src[0].shape,
         .reshape => {
             const s = try g.asInts(src[1]);
             if (prod(s) != prod(src[0].shape)) return g.fail("RESHAPE can't change the number of elements");
@@ -657,9 +722,17 @@ fn dtypeOf(g: *Graph, op: Op, src: []const *const UOp, arg: Arg) Error!DType {
             .boolean => .bool,
             else => unreachable,
         },
-        .param, .buffer, .alloc => return arg.param.dtype,
+        .param, .buffer, .@"extern", .alloc => return arg.param.dtype,
         .range => return .weakint,
         .cast => return arg.dtype,
+        .bitcast => {
+            // 32 bits in, 32 bits out. A weak literal is committed first (181),
+            // so bitcast 1.0 dtype=i32 reads the bits of the f32 1.0.
+            const from = commit(src[0].dtype);
+            if ((from != .i32 and from != .f32) or (arg.dtype != .i32 and arg.dtype != .f32))
+                return g.fail("BITCAST is between f32 and i32");
+            return arg.dtype;
+        },
         .cmplt, .cmpne => return .bool,
         .where => {
             if (src[0].dtype != .bool) return g.fail("WHERE's condition must be a bool");

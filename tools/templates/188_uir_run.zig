@@ -11,7 +11,10 @@
 // ones with EFFECTS, from 10-411's weeks 2 and 3:
 //
 //   BUFFER     memory, zeros until something stores to it. Read like a
-//              value, it gives its whole contents.
+//   EXTERN     value, it gives its whole contents. (10-411's tests take
+//              their memory as EXTERNs, handed in by whoever runs the
+//              program. The spec doesn't say what's in one before a
+//              store; every example stores first. Here it's zeros too.)
 //   INDEX      into a buffer: one element of it, at that index. Reading
 //              or writing outside the buffer is an error (185 checked this
 //              at compile time; here it's checked as it happens).
@@ -81,7 +84,7 @@ const Interp = struct {
         return err;
     }
 
-    /// The numbers of a BUFFER or ALLOC: zeros, the first time.
+    /// The numbers of a BUFFER, EXTERN or ALLOC: zeros, the first time.
     fn storage(it: *Interp, buf: *const UOp) []f64 {
         const gop = it.memory.getOrPut(buf) catch @panic("out of memory");
         if (!gop.found_existing) {
@@ -174,7 +177,7 @@ const Interp = struct {
     /// Where a read or write of u goes, or null if u isn't memory at all.
     fn place(it: *Interp, u: *const UOp) RunError!?Place {
         switch (u.op) {
-            .buffer, .alloc => return .{ .buf = u, .mem = it.storage(u), .offset = 0, .whole = true },
+            .buffer, .@"extern", .alloc => return .{ .buf = u, .mem = it.storage(u), .offset = 0, .whole = true },
             .after => {
                 for (u.src[1..]) |dep| _ = try it.eval(dep); // the stores happen first
                 return it.place(u.src[0]);
@@ -233,7 +236,7 @@ const Interp = struct {
             },
             .param => return it.fail(error.Unbound, "a PARAM outside its CALL"),
             .call => return it.eval(try inlineCall(it.g, u)),
-            .buffer, .alloc, .after, .load => {
+            .buffer, .@"extern", .alloc, .after, .load => {
                 const target = if (u.op == .load) u.src[0] else u;
                 if (try it.place(target)) |p| return it.read(p);
                 // not memory (place() has run an AFTER's deps): the value underneath
@@ -298,7 +301,7 @@ const Interp = struct {
                 }
                 return it.elementwise(u);
             },
-            .cast, .recip, .add, .mul, .max, .xor, .shl, .div, .mod, .cmplt, .cmpne => return it.elementwise(u),
+            .cast, .bitcast, .recip, .add, .mul, .max, .xor, .shl, .div, .mod, .cmplt, .cmpne => return it.elementwise(u),
 
             .reshape, .expand, .permute, .pad, .shrink => return evalMovement(it, u, try it.eval(u.src[0])),
             .reduce => return evalReduce(it, u),
@@ -329,7 +332,11 @@ const Interp = struct {
         for (v.data, 0..) |*d, j| {
             var args: [3]f64 = undefined;
             for (srcs[0..u.src.len], 0..) |s, i| args[i] = s.data[j];
-            d.* = if (u.op == .cast) castValue(args[0], u.dtype) else execAlu(u.op, u.dtype, args[0..u.src.len]);
+            d.* = switch (u.op) {
+                .cast => castValue(args[0], u.dtype),
+                .bitcast => bitcastValue(args[0], u.src[0].dtype, u.dtype),
+                else => execAlu(u.op, u.dtype, args[0..u.src.len]),
+            };
         }
         return v;
     }
@@ -426,9 +433,20 @@ test "week 1: values" {
     try expectFails(error.Spec, "%buf = buffer 3 slot=0 dtype=i32\n%w = store (index %buf 0) 1\n%d = end %w 3");
 }
 
-test "week 2: store, then load through AFTER" {
+test "week 1: the assignment's first example, a CALL" {
+    // 10-411.com/assignments/week1.pdf
     try expectRuns(
-        \\%buf = buffer [] slot=0 dtype=i32
+        \\%x = param [] slot=0 dtype=i32 addrspace=ALU
+        \\%s = add %x %x
+        \\%v = call %s 3
+        \\%t = assert %v 6
+    );
+}
+
+test "week 2: store, then load through AFTER" {
+    // 10-411.com's example
+    try expectRuns(
+        \\%buf = extern [] slot=0 dtype=i32
         \\%write = store %buf 7
         \\%ready = after %buf %write
         \\%value = load %ready
@@ -456,12 +474,27 @@ test "week 2: store, then load through AFTER" {
 }
 
 test "week 3: loops" {
+    // 10-411.com's example: f32s now
     try expectRuns(
-        \\%buf = buffer 3 slot=0 dtype=i32
+        \\%buf = extern 3 slot=0 dtype=f32
         \\%i = range 3 slot=0
-        \\%write = store (index %buf %i) %i
+        \\%write = store (index %buf %i) (cast %i dtype=f32)
         \\%done = end %write %i
-        \\%test = assert (after %buf %done) [0 1 2]
+        \\%test = assert (after %buf %done) [0.0 1.0 2.0]
+    );
+    try expectFails(error.AssertFailed,
+        \\%buf = extern 3 slot=0 dtype=f32
+        \\%i = range 3 slot=0
+        \\%write = store (index %buf %i) (cast %i dtype=f32)
+        \\%done = end %write %i
+        \\%test = assert (after %buf %done) [0.0 1.0 2.5]
+    );
+    // BITCAST, also new in week 3: the bits of 1.0, and back
+    try expectRuns(
+        \\%buf = extern 2 slot=0 dtype=i32
+        \\%w = store %buf [(bitcast 1.0 dtype=i32) (bitcast -2.0 dtype=i32)]
+        \\%t = assert (after %buf %w) [1065353216 -1073741824]
+        \\%u = assert (bitcast (index (after %buf %w) 0) dtype=f32) 1.0
     );
     // two ranges: the first is the outer loop
     try expectRuns(
