@@ -148,24 +148,26 @@ Each week below has what the spec adds, what to build, the exercises that teach 
 
 **Done when:** the week 5 example passes (`reshape`, `permute [1 0]`, `index 1 0` is 2), then a small real LLM matches a reference's tokens.
 
-### Week 6. Autodiff and speed (026–036, 065–070, 103–104, 110, 177, 196–197)
+### Week 6. Autodiff and speed (246–251, 026–036, 065–070, 103–104, 110, 177, 196–197)
 
 **Spec:** "Differentiate f32 values, use lexical scopes and file-backed buffers, train on MNIST, and run LLM/ResNet inference."
-- Ops: `GRADIENT`/`DETACH`. The site's example: `%dx = gradient %loss %x`, inside a `{ }` block.
+- Ops: `GRADIENT`/`DETACH`. The site's example: `%dx = gradient %loss %x` for `%loss = reduce (mul %x %x) op=add pop=2` is `2*x`, inside a `{ }` block.
 - `url=` and `sha256=` on buffers, to read weights from disk: `extern [2 2] slot=0 dtype=f32 url=data/x.bin`.
 - "In week 6, timing starts to really matter."
 
 **Build:**
-- Gradients as more graph (069, 068): one rule per op, with movement-op gradients from 034.
-- FLOP counting (177).
-- The first fast CPU kernels: split and upcast (196, 197).
+- `GRADIENT` as a rewrite into more UOps: tinygrad's `compute_gradient`, one rule per op (246), movement ops and `REDUCE` (247).
+- The backward pass through rangeify and the renderer like any other graph, compiled once (248).
+- The optimizer as graph, with in-place `ASSIGN` and its hazard checks (249).
+- MNIST through your compiler (250) and a ResNet block for inference (251).
+- FLOP counting (177), and the first fast CPU kernels: split and upcast (196, 197).
 
 **Done when:**
 - The site's week 6 example passes (the gradient of `sum(x * x)` at `[1 0]` is 6.0).
-- MNIST trains. 103's digits are a smaller first step, and real MNIST is a `url=` buffer away.
-- A pretrained model's inference matches a reference.
+- MNIST trains through your compiler: 250 reaches 98% on 28×28 generated digits in 300 steps, and real MNIST is a `url=` buffer away.
+- A pretrained model's inference matches a reference (251 checks a ResNet block against an f64 reference).
 
-### Week 7. Memory hierarchies, kernels and threading (196–200, 044–048, 151–155, 161–165)
+### Week 7. Memory hierarchies, kernels and threading (196–200, 253–256, 044–048, 151–155, 161–165)
 
 **Spec:** "CPU memory hierarchies, kernels, LOCAL, and multithreading." Ranges get an axis type (`LOOP`, `UPCAST`, `THREAD`, and `LOCAL`: `range 4 slot=0 axis=LOCAL`), and a kernel is an `END` you `call`. The bar is state-of-the-art-competitive C for GEMMs, reduces and convolutions. This week pauses for spring break.
 
@@ -173,47 +175,61 @@ Each week below has what the spec adds, what to build, the exercises that teach 
 - `UPCAST` as register blocking (197): from 3 to 85 GFLOPS on a 256² matmul, measured on one desktop CPU; measure yours.
 - Linearize with tinygrad's priorities (199).
 - BEAM search over real compiled kernels (200).
-- Threads over the outer loop (162).
+- `LOCAL` on the CPU as threads, and `split_reduceop` so reductions can be threaded too (256, after 162).
 
 **Done when:** the week 7 example passes, and a 256×256 matmul runs at least 10× faster than your first version. Compare with a BLAS library: benchmark it, don't call it.
 
-### Week 8. GPUs (198, 201–208, 077–080, 095, 106–108, 166–170)
+### Week 8. GPUs (198, 201–208, 253–258, 077–080, 095, 106–108, 166–170)
 
 **Spec:** "GLOBAL, tensor cores, flash attention, and competitive CUDA/HIP code." Buffers and calls take `device=GPU`, and kernels map ranges to `axis=GLOBAL` and `axis=LOCAL`. The gist's GPU week (its week 7) adds a `BARRIER` op and the `LOCAL` address space. Performance is graded from this week on.
 
 **Build:**
 - The driver path, the way tinygrad does it (201), and fitting axes to the grid (198).
-- Coalescing (202), reductions (203), tiled and register-blocked GEMMs (204).
-- `mma.sync` and its fragment layouts (205), then flash attention with an online softmax (206) and a blocked convolution (207).
-- Your own compiler's kernels on the GPU, with the output ranges as the grid (208).
+- Coalescing (202), reductions (203), tiled and register-blocked GEMMs (204), `mma.sync` (205), flash attention (206) and blocked convolution (207) by hand, then your compiler's kernels on the GPU (208).
+- `GLOBAL` and `LOCAL` axes chosen by the compiler, tinygrad's way (253), `GROUP` reductions with barriers (254), and tiles staged in shared memory (255).
+- Tensor cores from the compiler: the TC opt and fragment layouts as index maths (257).
+- Flash attention from the attention graph: the online softmax as a fusion pass (258).
 
 Measure everything: 202 gives your GPU's real bandwidth and FLOPs.
 
 **Done when:** the week 8 example passes on the GPU, the fuzz test passes on the GPU backend, and a large matmul is competitive with PyTorch on the same GPU. 10-411 grades performance on RTX 3080s, tentatively.
 
-### Week 9. Multiple GPUs and sharding (053, 109, 138–140)
+### Week 9. Multiple GPUs and sharding (260–264, 053, 109, 138–140)
 
-**Spec:** "Scale up training jobs by using DEVICE to partition tensors and their computation across GPUs." In tinygrad this is `shard`, `UNSHARD`, `MSELECT`/`MSTACK`, `ALLREDUCE` and `COPY`.
+**Spec:** "Scale up training jobs by using DEVICE to partition tensors and their computation across GPUs." In tinygrad this is a `RANGE` with `AxisType.DEVICE`, `UNSHARD`, `MSELECT`/`MSTACK`, `ALLREDUCE` and `COPY`.
 
 **Build:**
-- Data parallelism with a ring all-reduce (109).
-- Tensor and pipeline parallelism (138, 139) and ZeRO (140).
+- A sharded tensor as one program over a device range, and device `i`'s program by substitution (260).
+- Propagation rules for ALU, movement and `REDUCE`, with the all-reduce inserted where a reduce pops the sharded axis (261).
+- The all-reduce lowered to copies and kernels, naive and ring (262, after 109).
+- Data-parallel training (263) and a Megatron MLP (264) through the compiler, checked against one device; tensor and pipeline parallelism and ZeRO by hand (138–140).
 
-These exercises simulate several devices. Real ones need two GPUs and peer copies.
+These exercises simulate several devices on the CPU. Real ones need two GPUs and peer copies.
 
-**Done when:** training on two devices matches training on one, and is faster.
+**Done when:** training on two devices matches training on one (bit for bit on integer data, within rounding on floats), every device's weights stay identical, and it is faster on real hardware.
 
-### Week 10. Formal verification
+### Week 10. Formal verification (265–268, 185, 190a)
 
 **Spec:** "How can we prove that a compiler transformation preserves a program's meaning?" New on 10-411.com since November; the gist doesn't cover it yet.
 
-**Build:** the course has no exercises for this week yet. Closest so far: 185's bounds and 190a's validation prove facts about a program before it runs, and every fuzz test that checks a compiled kernel against the oracle (195, 208, `minicompiler.zig`) tests a transformation instead of proving it.
+**Build:**
+- Prove rewrite rules and index bounds with a SAT solver and bit-blasting (265–268): DPLL (265), CDCL with watched literals and 1UIP learning (266), bit-blasting ALU ops (267), and miter-based equivalence proofs with counterexamples (268).
+- Static bounds (185) and validation (190a) prove simpler properties without a solver.
 
-### Week 11. LLM-based optimization (048, 176, 200)
+**Done when:** your prover verifies every rewrite rule in your simplifier and returns a concrete counterexample whenever a rule breaks on an edge case (like wrapping `i32` or division by zero).
+
+### Week 11. LLM-based optimization (271–275, 048, 176, 200)
 
 **Spec:** "Use an LLM to propose kernel optimizations, verify correctness, and benchmark against the state of the art. The goal: exceed SOTA on everything, everywhere." Also new since November.
 
-**Build:** BEAM search (048, 200) is the same loop with a different proposer: propose, check against the oracle, time, keep the best. Swap the proposer for a model, and keep the checker and the timer honest (176).
+**Build:**
+- A compile/load/check harness with a provable numerical tolerance and compiler-error feedback (271).
+- An adversarial audit catching shape hacks, dropped tails, uninitialized/poisoned outputs, out-of-bounds writes, caching, precision shortcuts and GPU data races (272).
+- Honest timing where every timed run is checked on mutated inputs and compared median-vs-minimum (273, after 176).
+- A proposer-in-the-loop search with deduplication and verdict feedback, compared against BEAM (274, after 048, 200).
+- An opt-in HTTPS proposer talking to a real model, with pre-compile screening (275).
+
+**Done when:** the harness rejects every cheating kernel in your suite with a specific reason, and the proposer loop finds a verified kernel faster than your baseline.
 
 ### Running real models (063, 093–101, 110, 116–117, 141–145, 171–180)
 
@@ -229,13 +245,16 @@ The gist's weeks 9–11 are "Real models": "Here we implement a real LLM and tra
 
 ## Weeks 12–14: your own project
 
-"Extend your compiler: implement a paper, port it to unusual hardware, or pursue another project." 10-411 asks for a short proposal (April 12), then code, reproducible results and a short report (April 30). Some ideas:
+"Extend your compiler: implement a paper, port it to unusual hardware, or pursue another project." 10-411 asks for a short proposal (Monday, April 12, 10 AM), then code, reproducible results and a short report (Friday, April 30, 10 AM). Some ideas:
 
+- **This course's own hardware:** Part VIII (276–279) ports the compiler to Part VII's ARM, which has no FPU, no divider and 64 KB of RAM, and runs an MLP on the Verilog CPU. It is a worked example of the whole project, and [FINAL_PROJECTS.md](FINAL_PROJECTS.md) lists extensions of it.
 - **Strange hardware:** WebGPU in a browser, a Raspberry Pi, a microcontroller with no floats (int8 everywhere, 141), or Apple's AMX.
 - **A paper:** speculative decoding (144), LoRA fine-tuning (059), mixture of experts (175), or a small diffusion model (123–124).
-- **A smarter scheduler:** fuse softmax into one kernel (206's online trick, applied in rangeify), or overlap copies with compute (107).
+- **A smarter scheduler:** fuse softmax into one kernel (206's online trick, applied in rangeify, 258), or overlap copies with compute (107).
 - **Quantization:** int4 weights with group-wise scales (142–143), and a fast GEMV for decoding (179).
 - **Compare with tinygrad:** run the same model through tinygrad with `DEBUG=5` (which prints UIR) and explain every difference from your kernels.
+
+**[FINAL_PROJECTS.md](FINAL_PROJECTS.md)** has concrete, three-week projects: hardware ports, papers to implement (with links), and compiler research. Each says what done means and how to verify it.
 
 ## How 10-411 is graded
 
@@ -269,7 +288,7 @@ On 10-411.com:
 
 What this repository changed to match: EXTERN, BITCAST and `addrspace=` in 182–195; 188a for week 2's ordering rule; 190a and 190b for week 1 as graded; the `week1/` suite and grader; this page.
 
-Not covered yet: `SHRINK` with a symbolic offset (week 2) and `STACK`s in `SHRINK`'s params (week 5); Part V's offsets are constants. `axis=`, `device=`, `url=` and multi-axis externs (`extern [2 2]`, weeks 6 and 8) aren't parsed by 186, so the site's week 6–8 examples don't run in 188 yet. And week 10 has no exercises.
+Not covered yet: `SHRINK` with a symbolic offset (week 2) and `STACK`s in `SHRINK`'s params (week 5); Part V's offsets are constants. `axis=`, `device=`, `url=` and multi-axis externs (`extern [2 2]`, weeks 6 and 8) aren't parsed by 186, so the site's week 6–8 examples don't run in 188 yet.
 
 ## What's here
 
