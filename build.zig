@@ -277,6 +277,7 @@ const exercises = [_]Exercise{
     .{ .file = "271_kernel_harness.zig", .hint = "The compiler's message names the file by c_path: replace that. No `kernel` symbol is its own reason. gamma_k is the formula in the comment, with ku standing for k*u. The scale sums the size of each product, whatever its sign. Write the comparison as !(error <= bound), so a NaN fails it." },
     .{ .file = "272_reward_hacking.zig", .hint = "The far redzone is the last `redzone` entries. Each trial needs its own seed: it moves with `trial`. Check redzones after every run. Order: any repeat run that differs from the first run with the same start, then poison_bits left in the poisoned run, then poisoned vs garbage. Stale: the output matches the previous trial's answer." },
     .{ .file = "273_honest_timing.zig", .hint = "Faster means b's median is below a's minimum. Change an input by a nonzero amount; poison c with poison_bits. Only runs from index `warmup` on are timed." },
+    .{ .file = "274_llm_search.zig", .hint = "Each rejected result goes into the prompt with its reason ({t}) and its detail, in the format the tests look for. A text already in `seen` is skipped. Only an accepted verdict joins the population. Keep at most `keep` of it." },
 };
 
 /// How many of those are numbered exercises; the rest are checkpoints.
