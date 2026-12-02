@@ -170,3 +170,15 @@ c1_checkpoint_part_one | const n = @max(a.len, b.len); for (0..n) |k| { // k cou
 # 253: block sizes are products of 32, 16, 8, 4, 3 and 2, and 129 = 3 * 43
 # is none of them, so "<= 129" and "<= 128" accept the same blocks:
 253_gpu_locals | n % sz == 0 and block * sz <= 129
+#
+# A literal is never 0 (variables start at 1), so l > 0 and l >= 0 agree:
+265_dpll | if (l >= 0) v else -v
+265_dpll | if (last >= 0) 1 else -1
+#
+# XOR and AND are symmetric; hash-consing even gives the same gate:
+267_bitblast | o.* = c.xor(carry, xy); carry = c.or_(c.and_(x, y), c.and_(carry, xy));
+267_bitblast | o.* = c.xor(xy, carry); carry = c.or_(c.and_(y, x), c.and_(carry, xy));
+267_bitblast | o.* = c.xor(xy, carry); carry = c.or_(c.and_(x, y), c.and_(xy, carry));
+
+# Equality is symmetric; eq(r, l) builds the exact same gates as eq(l, r):
+268_prove_rewrites | b.s.addClause(&.{-b.c.eq(r, l)}); if (!b.s.solve()) return .proven;

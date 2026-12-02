@@ -803,13 +803,21 @@ fn fit(dtype: DType, x: f64) f64 {
     };
 }
 
+/// An exact integer result as an f64. An i32 keeps its low 32 bits first:
+/// an f64 holds every integer only up to 2^53, and the product of two
+/// big i32s is up to 2^62, so converting first would lose the low bits
+/// that wrapping keeps. (267's bit-blasted multiplier caught this.)
+fn intResult(dtype: DType, v: i64) f64 {
+    return fromInt(if (dtype == .i32) wrapI32(v) else v);
+}
+
 /// One ALU op on scalars. `dtype` is the dtype of the result (182).
 fn execAlu(op: Op, dtype: DType, s: []const f64) f64 {
     // ints (and bools) are computed exactly in i64, floats in f64
     const int_math = dtype.isInt() or dtype == .bool;
     const r: f64 = switch (op) {
-        .add => if (int_math) fromInt(toInt(s[0]) +% toInt(s[1])) else s[0] + s[1],
-        .mul => if (int_math) fromInt(toInt(s[0]) *% toInt(s[1])) else s[0] * s[1],
+        .add => if (int_math) intResult(dtype, toInt(s[0]) +% toInt(s[1])) else s[0] + s[1],
+        .mul => if (int_math) intResult(dtype, toInt(s[0]) *% toInt(s[1])) else s[0] * s[1],
         .max => @max(s[0], s[1]),
         .xor => fromInt(toInt(s[0]) ^ toInt(s[1])),
         .shl => fromInt(std.math.shl(i64, toInt(s[0]), if (dtype == .i32) floorMod(toInt(s[1]), 32) else toInt(s[1]))),

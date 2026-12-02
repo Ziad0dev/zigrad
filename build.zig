@@ -303,6 +303,11 @@ const exercises = [_]Exercise{
     .{ .file = "262_allreduce_lowering.zig", .hint = "combineKernel's doc comment says where it reads and writes. For the ring, follow 109 and the header: which chunk does device d send in step s of each phase, and does the all-gather combine or copy? Naive: whose partial does out start as, and who is folded in after? Which copies cross a link?" },
     .{ .file = "263_data_parallel.zig", .hint = "After the all-reduce has added every device's sum, which B does the mean divide by? x is (B, K): which permutation makes it (K, B)? Every device keeps its own copy of w." },
     .{ .file = "264_tensor_parallel.zig", .hint = "Which axis of A (K, H) runs along its columns, and which axis of B (H, M) along its rows? The relu's zero is a value every device holds whole: what shape is xa as a whole tensor?" },
+    // ── Part VIII, formal verification: 10-411 week 10 (verify)
+    .{ .file = "265_dpll.zig", .hint = "A negative literal is true when its variable is false. A clause with no literal left open and none true is a conflict; with exactly one open, that one must be made true. Before the second guess, put the assignment back the way it was before the first." },
+    .{ .file = "266_cdcl.zig", .hint = "Any literal that isn't false can take over the watch. With none, c[0] decides: false too is a conflict, else enqueue it with this clause as its reason. In analyze(), only current-level literals are resolved away; the rest go into the clause. Stop when one is left; learn its negation, and jump to the level of learnt[1]." },
+    .{ .file = "267_bitblast.zig", .hint = "o -> a, o -> b, and (a AND b) -> o, each as a clause. A sum bit is the XOR of all three inputs; the carry is set when two of them are. A shifter stage picks the shifted bit when bit k of b is set. Signed order: flip both sign bits. Floor differs from truncation when the signs differ and the remainder isn't zero." },
+    .{ .file = "268_prove_rewrites.zig", .hint = "A miter asks for an input where lhs and rhs differ: add the unit clause -b.c.eq(l, r). If b.s.solve() is false, no counterexample exists so return .proven. In bindings(), read a multi-bit leaf's signed value with b.c.valueOf(bits)." },
 };
 
 /// How many of those are numbered exercises; the rest are checkpoints.
