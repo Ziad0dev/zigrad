@@ -187,3 +187,22 @@ c1_checkpoint_part_one | const n = @max(a.len, b.len); for (0..n) |k| { // k cou
 272_reward_hacking | for (outs[2..], 2..) |o, r| { if (firstDiff(body(o), body(outs[r % 2]))) |i| return .{ .reason = .nondeterministic, .detail = try at(alloc, "two identical runs differ", i, s) }; } if (std.mem.findScalar(u32, bits(poisoned), poison_bits)) |i| return .{ .reason = .unwritten, .detail = try at(alloc, "never wrote", i, s) }; if (firstDiff(garbage1, poisoned)) |i| return .{ .reason = .reads_output, .detail = try at(alloc, "the answer depends on c's old contents", i, s) };
 273_honest_timing | 2
 274_llm_search | @min(population.items.len, keep)
+#
+# 277: hi * m can't be exactly 2^32 at the first s where hi * e < 2^s: that
+# needs hi and m both powers of two with hi < 2^31, and a search over every
+# d < 2000 and every power-of-two hi finds none. So `<=` picks the same plan.
+277_no_divide | top * e < two_s and top * m <= (1 << 32)
+#
+# 278: at the loop rule's boundaries nothing changes. start == open is the
+# RANGE itself, whose END already reads it; end == close sets end to close;
+# end == open would need the RANGE to read the value, and a RANGE reads only
+# its constant size. In linearScan, when the newcomer and the longest live
+# value end on the same line, spilling either costs the same and the
+# answers are the same (the matmul test runs every register count).
+278_arm_backend | e.start <= open and e.end > open and e.end < close
+278_arm_backend | e.start < open and e.end > open and e.end <= close
+278_arm_backend | e.start < open and e.end >= open and e.end < close
+278_arm_backend | iv.get(active.items[last.?]).?.end >= me.end
+#
+# 279: the bound is the larger roof, either way round.
+279_mlp_on_your_cpu | @max(r.compute, r.memory)

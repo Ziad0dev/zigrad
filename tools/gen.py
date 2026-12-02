@@ -12,6 +12,8 @@ Template syntax:
            a line //⟫  ends it.
   include: a line //@include name  pastes in shared code: a region some
            template exported, or else tools/templates/snippets/name.zig.
+           An indented //@include is indented to match, so it can sit in
+           `const ns = struct { ... };` to keep colliding names apart.
   export:  lines //@export name ... //@end  around code (holes allowed)
            make its finished version includable by later exercises, so
            an exercise and the code that builds on it can't drift apart.
@@ -71,7 +73,15 @@ def expand_includes(text: str) -> str:
         if s.startswith("//@include "):
             name = s.split()[1]
             ex = exports()
-            out.append(ex[name] if name in ex else (TPL / "snippets" / f"{name}.zig").read_text())
+            code = ex[name] if name in ex else (TPL / "snippets" / f"{name}.zig").read_text()
+            # An indented include lands inside a container (`const arm =
+            # struct { ... };`), so two parts of the course whose names
+            # collide (Part V's Op and Part VII's) can share one file.
+            # Indent it to match, so the file stays zig fmt clean.
+            pad = line[: len(line) - len(line.lstrip())]
+            if pad:
+                code = "".join(pad + l if l.strip() else l for l in code.splitlines(keepends=True))
+            out.append(code)
         elif s.startswith("//@export ") or s == "//@end":
             continue
         else:
