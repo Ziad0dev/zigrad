@@ -276,6 +276,7 @@ const exercises = [_]Exercise{
     // ── Part VIII, chapter 48: multiple devices and sharding (sharding)
     .{ .file = "260_sharded_uops.zig", .hint = "The whole tensor holds ndev blocks along the axis. subview's three steps are the header's worked examples: what is the split shape, which axis goes first, and what does the INDEX pop with? select replaces the device RANGE with what? An INDEX by a constant keeps how much of each indexed axis?" },
     .{ .file = "261_shard_propagation.zig", .hint = "Every rule is in the header's table. A whole value only needs slicing when some src IS sharded. PERMUTE: where did the old axis go in perm (std.mem.indexOfScalar)? RESHAPE: what must the axes before the sharded one hold, and how is the new axis split? REDUCE: compare the axis with pop." },
+    .{ .file = "262_allreduce_lowering.zig", .hint = "combineKernel's doc comment says where it reads and writes. For the ring, follow 109 and the header: which chunk does device d send in step s of each phase, and does the all-gather combine or copy? Naive: whose partial does out start as, and who is folded in after? Which copies cross a link?" },
 };
 
 /// How many of those are numbered exercises; the rest are checkpoints.
