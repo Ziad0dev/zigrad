@@ -16,7 +16,7 @@
 // memory hierarchy (151, 202):
 //
 //     registers      per thread
-//     shared / L1    per block: one SM, a few hundred KB, ~20x DRAM's speed
+//     shared / L1    per SM, so per block: tens to hundreds of KB, fast
 //     L2             the whole GPU
 //     DRAM           what 202 measured: your GPU's bandwidth
 //

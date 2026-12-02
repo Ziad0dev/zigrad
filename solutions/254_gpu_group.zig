@@ -42,6 +42,11 @@
 // thread may still be reading in step 4. Write after read: one more
 // barrier, at the end of the loop body. Outside any loop it isn't needed.
 //
+// Predict, before the GPU test runs: which split is faster, top = true
+// (thread l sums one solid chunk of the row, l * n/16 onwards) or top =
+// false (thread l takes columns l, l + 16, l + 32, ...)? One of them
+// reads memory the way 202 says a GPU wants it read.
+//
 // It's 203's shared-memory reduction, decided and written by your compiler.
 // (203's tree halves the threads each step; tinygrad's every-thread loop
 // is simpler, and with 16 slots per group just as quick.)
