@@ -260,7 +260,7 @@ def main():
         results = list(pool.map(run, jobs))
 
     bad_controls, survivors, counts = [], [], {}
-    for j, status in zip(jobs, results):
+    for j, status in zip(jobs, results, strict=True):
         if j["hole"] < 0:
             if status not in ("survived", "skipped"):
                 bad_controls.append(j["tpl"])
@@ -283,7 +283,7 @@ def main():
     if a.keep:
         print("work directory:", work)
         (work / "results.json").write_text(json.dumps(
-            [{k: str(v) for k, v in j.items() if k != "work"} | {"status": st} for j, st in zip(jobs, results)], indent=1))
+            [{k: str(v) for k, v in j.items() if k != "work"} | {"status": st} for j, st in zip(jobs, results, strict=True)], indent=1))
     else:
         shutil.rmtree(work, ignore_errors=True)
     sys.exit(1 if new or bad_controls else 0)

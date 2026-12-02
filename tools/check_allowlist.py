@@ -17,10 +17,11 @@ import mutate  # noqa: E402
 
 
 def main():
-    bad = 0
+    bad = entries = 0
     for line in mutate.OK_FILE.read_text().splitlines():
         if not line.strip() or line.startswith("#"):
             continue
+        entries += 1
         ex, _, answer = (part.strip() for part in line.partition(" | "))
         tpl = gen.TPL / f"{ex}.zig"
         if not tpl.exists():
@@ -32,7 +33,7 @@ def main():
         if len(hits) != 1:
             print(f"BAD  {ex}: matches {len(hits)} holes, not 1: {answer[:60]}")
             bad += 1
-    print("allowlist ok" if bad == 0 else f"{bad} problems")
+    print(f"allowlist ok: {entries} entries" if bad == 0 else f"{bad} problems in {entries} entries")
     sys.exit(1 if bad else 0)
 
 

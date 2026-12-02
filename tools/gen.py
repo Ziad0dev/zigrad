@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Generate exercises/ and solutions/ from tools/templates/.
 
-Usage: python3 tools/gen.py
+Usage: python3 tools/gen.py            regenerate exercises/, hard/ and solutions/
+       python3 tools/gen.py --check    only check that they are up to date
+                                       (exit status 1, and the stale files, if not)
 
 Template syntax:
   inline:  ⟪solution text|||exercise text⟫
@@ -18,9 +20,12 @@ Each template also gives a third file, in hard/: the same exercise with
 no blanks to fill in. Every function that has a hole loses its whole
 body instead (see harden()), and the same tests check it.
 """
+import argparse
+import os
 import pathlib
 import re
 import sys
+import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent  # repo root
 TPL = pathlib.Path(__file__).resolve().parent / "templates"
@@ -171,16 +176,14 @@ def harden(text: str) -> str:
     return "".join(out) + sep + rest
 
 
-def main():
-    for d in ("exercises", "solutions", "hard"):
-        (ROOT / d).mkdir(exist_ok=True)
-        for f in (ROOT / d).glob("*.zig"):
-            f.unlink()
+def generate() -> dict[pathlib.Path, str]:
+    """Every generated file, path -> contents."""
+    exports()  # fills _export_owner
+    out = {}
     for tpl in sorted(TPL.glob("*.zig")):
         text = tpl.read_text()
         # An exercise may only build on EARLIER ones: including a later
         # exercise's export would paste that exercise's answers into this one.
-        exports()  # fills _export_owner
         for line in text.splitlines():
             if line.strip().startswith("//@include "):
                 owner = _export_owner.get(line.split()[1])
@@ -190,11 +193,65 @@ def main():
         sol = render(text, True)
         if ex == sol:
             raise SystemExit(f"{tpl.name}: exercise has no holes")
-        (ROOT / "exercises" / tpl.name).write_text(ex)
+        out[ROOT / "exercises" / tpl.name] = ex
         hard = render_raw(harden(expand_includes(text)), False)
-        (ROOT / "hard" / tpl.name).write_text((HARD_BANNER if hard != ex else "") + hard)
-        (ROOT / "solutions" / tpl.name).write_text(SOLUTION_BANNER + sol)
-        print("generated", tpl.name)
+        out[ROOT / "hard" / tpl.name] = (HARD_BANNER if hard != ex else "") + hard
+        out[ROOT / "solutions" / tpl.name] = SOLUTION_BANNER + sol
+    return out
+
+
+UMASK = os.umask(0)
+os.umask(UMASK)
+
+
+def write(path: pathlib.Path, text: str) -> None:
+    """Replace path atomically, so a learner's editor or a running
+    `zig build -Dwatch` never sees half a file."""
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
+    try:
+        with os.fdopen(fd, "w") as f:
+            f.write(text)
+        os.chmod(tmp, 0o666 & ~UMASK)  # mkstemp makes it 0600
+        os.replace(tmp, path)
+    except BaseException:
+        pathlib.Path(tmp).unlink(missing_ok=True)
+        raise
+
+
+def main():
+    ap = argparse.ArgumentParser(description="Generate exercises/, hard/ and solutions/ from tools/templates/.")
+    ap.add_argument("--check", action="store_true", help="change nothing; fail if a generated file is stale")
+    a = ap.parse_args()
+
+    want = generate()
+    have = {f for d in ("exercises", "solutions", "hard") if (ROOT / d).is_dir() for f in (ROOT / d).glob("*.zig")}
+    stale = sorted(f for f, text in want.items() if not f.exists() or f.read_text() != text)
+    extra = sorted(have - want.keys())
+    rel = lambda f: f.relative_to(ROOT)  # noqa: E731
+
+    if a.check:
+        for f in stale:
+            print(f"stale    {rel(f)}")
+        for f in extra:
+            print(f"no template for {rel(f)}")
+        n = len(want) // 3
+        if stale or extra:
+            print(f"{len(stale) + len(extra)} generated files are out of date: run python3 tools/gen.py")
+            sys.exit(1)
+        print(f"generated files up to date ({n} templates)")
+        return
+
+    # Write only what changed, so file times (and editors, and -Dwatch) are
+    # left alone for everything else.
+    for d in ("exercises", "solutions", "hard"):
+        (ROOT / d).mkdir(exist_ok=True)
+    for f in stale:
+        write(f, want[f])
+        print("generated", rel(f))
+    for f in extra:
+        f.unlink()
+        print("removed", rel(f))
+    print(f"{len(want) // 3} templates: {len(stale)} files written, {len(extra)} removed")
 
 
 if __name__ == "__main__":
