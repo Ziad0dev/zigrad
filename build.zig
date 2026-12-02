@@ -276,6 +276,7 @@ const exercises = [_]Exercise{
     // ── Part VIII: the compiler on the computer you built (capstone-arm)
     .{ .file = "276_fixed_point.zig", .hint = "Q16.16 is x times 2^16, rounded (@round). In __fixmul: al is a minus ah shifted left 16 (sub with a shifted operand); al*bl is unsigned, so its shift brings in zeros (lsr, not asr); the last line adds ah*bh shifted LEFT by 16 to r12." },
     .{ .file = "277_no_divide.zig", .hint = "A power of two has a single bit set: c & (c - 1) is 0. Magic: both conditions must hold, top * e below 2^s (exact) and top * m below 2^32 (fits the mul). The quotient comes from the product's HIGH bits, which are unsigned. The fix-up: teq r1, r3 sets N when the signs differ; then submi and addmi." },
+    .{ .file = "278_arm_backend.zig", .hint = "A value made before a loop opens (start < open) and still read inside it (end between open and close) must live to close. Free a register when its value ended strictly before this one starts. Spill whichever ends later. The address mode is [base, index, lsl #2]; a loop goes back while the counter is still LESS than its size (blt)." },
 };
 
 /// How many of those are numbered exercises; the rest are checkpoints.
