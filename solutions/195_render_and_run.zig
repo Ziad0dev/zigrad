@@ -154,6 +154,9 @@ const CRender = struct {
 
     fn reduceStmt(r: *CRender, red: *const UOp) std.Io.Writer.Error!void {
         const n = r.accs.count();
+        // claim the name now: a reduce inside this one, emitted below,
+        // must not get the same accumulator
+        r.accs.put(red, n) catch @panic("out of memory");
         const op = red.arg.reduce.op;
         // a vector reduce (197) has one accumulator per lane: an array
         const lanes = vectorLanes(r.g, red.src[0]);
@@ -188,7 +191,6 @@ const CRender = struct {
             try r.w.writeAll(if (op == .max) ");\n" else ";\n");
         }
         for (red.src[1..]) |_| try r.closeLoop();
-        r.accs.put(red, n) catch @panic("out of memory");
     }
 
     fn stmt(r: *CRender, u: *const UOp) std.Io.Writer.Error!void {
@@ -422,6 +424,25 @@ test "softmax, compiled: three kernels that agree with the interpreter" {
     try rn.run(s.calls);
     const got = rn.array(s.lower.filled.get(y).?.src[0]);
     for (want.data, got) |w, v| try t.expectApproxEqAbs(w, v, 1e-5);
+}
+
+test "a reduce of a reduce: two accumulators, one kernel" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    var g = Graph.init(arena.allocator());
+    const x = try g.reshape(g.buffer(0, .f32, 12), &.{ 3, 4 });
+    const total = try g.reduce(try g.reduce(try g.mul(x, x), .add, 1), .add, 1);
+    const s = try schedule(&g, &.{total});
+    try t.expectEqual(1, s.calls.len);
+    var out: std.Io.Writer.Allocating = .init(g.alloc);
+    try renderC(&g, s.calls[0].src[0], &out.writer);
+    // the inner one runs inside the outer one's loop, with its own name
+    try t.expect(std.mem.indexOf(u8, out.written(), "acc0 = acc0 + acc1;") != null);
+    var rn: Runner = .{ .g = &g, .tmp = t.tmpDir(.{}), .arrays = .init(g.alloc) };
+    defer rn.deinit();
+    for (rn.array(g.buffer(0, .f32, 12)), 0..) |*v, i| v.* = @floatFromInt(i);
+    try rn.run(s.calls);
+    try t.expectEqual(506, rn.array(s.lower.filled.get(total).?.src[0])[0]); // 0² + 1² + ... + 11²
 }
 
 test "the gist's matmul: one kernel, checked, then timed" {
