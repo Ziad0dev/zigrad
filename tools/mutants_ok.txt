@@ -151,3 +151,6 @@ c1_checkpoint_part_one | const n = @max(a.len, b.len); for (0..n) |k| { // k cou
 267_bitblast | o.* = c.xor(carry, xy); carry = c.or_(c.and_(x, y), c.and_(carry, xy));
 267_bitblast | o.* = c.xor(xy, carry); carry = c.or_(c.and_(y, x), c.and_(carry, xy));
 267_bitblast | o.* = c.xor(xy, carry); carry = c.or_(c.and_(x, y), c.and_(xy, carry));
+
+# Equality is symmetric; eq(r, l) builds the exact same gates as eq(l, r):
+268_prove_rewrites | b.s.addClause(&.{-b.c.eq(r, l)}); if (!b.s.solve()) return .proven;
