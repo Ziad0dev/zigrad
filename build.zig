@@ -2,11 +2,20 @@
 //! that doesn't pass yet. Fix it, run `zig build` again, repeat.
 //!
 //!   zig build                  check everything, in order
-//!   zig build -Dn=7            check only exercise 7
+//!   zig build -Dwatch          the same, staying on: each save checks the file again
+//!   zig build -Dn=7            check only exercise 7 (-Dn=190 checks 190, 190a and 190b)
+//!   zig build -Dchapter=3      check only chapter 3 (the chapters of README.md)
+//!   zig build -Dpart=2         check only Part II, with its checkpoint (-Dpart=II works too)
+//!   zig build -Dpath=compiler  follow a learning path from README.md (-Dpath=list lists them)
 //!   zig build -Dcheckpoint=2   check only checkpoint 2 (the from-memory review of Part II)
 //!   zig build -Dhard           the same course with no blanks: write whole functions
 //!   zig build -Dsolutions      check the reference solutions instead
 //!   zig build -Dfresh          recheck everything, even exercises that passed before
+//!   zig build -Dprogress       progress bars by part and chapter, and what to do next
+//!   zig build -Dlist           every exercise and whether it passes
+//!
+//! The options combine: `zig build -Dhard -Dchapter=3 -Dwatch`,
+//! `zig build -Dprogress -Dpath=compiler`.
 //!
 //! Exercises that passed are remembered (in .zig-cache/zigrad), and skipped
 //! next time as long as their file hasn't changed.
@@ -277,9 +286,10 @@ const exercises = [_]Exercise{
 
 /// How many of those are numbered exercises; the rest are checkpoints.
 const numbered = count: {
+    @setEvalBranchQuota(100_000);
     var n: usize = 0;
     for (exercises) |ex| {
-        if (ex.file[0] != 'c') n += 1;
+        if (exerciseNumber(ex.file) != null) n += 1;
     }
     break :count n;
 };
@@ -290,23 +300,46 @@ const last_number = last: {
     @setEvalBranchQuota(100_000);
     var n: usize = 0;
     for (exercises) |ex| {
-        if (ex.file[0] != 'c') n = @max(n, std.fmt.parseInt(usize, ex.file[0..3], 10) catch unreachable);
+        if (exerciseNumber(ex.file)) |k| n = @max(n, k);
     }
     break :last n;
 };
+
+/// "017_reduce_axis.zig" is exercise 17, "190a_..." is exercise 190.
+fn exerciseNumber(file: []const u8) ?usize {
+    var end: usize = 0;
+    while (end < file.len and std.ascii.isDigit(file[end])) end += 1;
+    if (end == 0) return null;
+    return std.fmt.parseInt(usize, file[0..end], 10) catch null;
+}
+
+/// "c2_checkpoint_part_two.zig" is checkpoint 2: the review of Part II.
+fn checkpointNumber(file: []const u8) ?usize {
+    if (file.len < 2 or file[0] != 'c') return null;
+    var end: usize = 1;
+    while (end < file.len and std.ascii.isDigit(file[end])) end += 1;
+    if (end == 1) return null;
+    return std.fmt.parseInt(usize, file[1..end], 10) catch null;
+}
 
 pub fn build(b: *std.Build) void {
     const check = b.allocator.create(Check) catch @panic("OOM");
     check.* = .{
         .step = .init(.{ .id = .custom, .name = "check exercises", .owner = b, .makeFn = make }),
-        .only = b.option(usize, "n", "Check only exercise number n"),
+        .only = b.option(usize, "n", "Check only exercise number n (-Dn=190 checks 190a and 190b)"),
         .checkpoint = b.option(usize, "checkpoint", "Check only checkpoint number n"),
+        .chapter = b.option(usize, "chapter", "Check only chapter n, as numbered in README.md"),
+        .part = b.option([]const u8, "part", "Check only part n (1 to 7, or I to VII), with its checkpoint"),
+        .path = b.option([]const u8, "path", "Follow one of README.md's learning paths, by number or by a word of its goal: -Dpath=compiler"),
         .dir = dir: {
             const solutions = b.option(bool, "solutions", "Check the reference solutions") orelse false;
             const hard = b.option(bool, "hard", "Hard mode: the exercises in hard/, where you write whole functions") orelse false;
             break :dir if (solutions) "solutions" else if (hard) "hard" else "exercises";
         },
         .fresh = b.option(bool, "fresh", "Recheck exercises that passed before") orelse false,
+        .watch = b.option(bool, "watch", "Stay running: check the exercise again every time you save it") orelse false,
+        .list = b.option(bool, "list", "List the exercises and which ones pass, without checking anything") orelse false,
+        .progress = b.option(bool, "progress", "Show progress by part and chapter, and what to do next") orelse false,
     };
     b.default_step.dependOn(&check.step);
 }
@@ -315,9 +348,362 @@ const Check = struct {
     step: std.Build.Step,
     only: ?usize,
     checkpoint: ?usize,
+    chapter: ?usize,
+    part: ?[]const u8,
+    path: ?[]const u8,
     dir: []const u8,
     fresh: bool,
+    watch: bool,
+    list: bool,
+    progress: bool,
 };
+
+// ── The course's map, read from README.md ────────────────────────────────
+//
+// The chapter tables and the learning paths in README.md are the one place
+// that says which exercises make up which chapter, part and path. -Dchapter,
+// -Dpart, -Dpath, -Dlist and -Dprogress all read them from there, so a new
+// chapter needs only its README row.
+
+const Part = struct { number: usize, title: []const u8 };
+const Chapter = struct { number: usize, title: []const u8, part: usize, first: usize, last: usize };
+const LearningPath = struct { goal: []const u8, ranges: []const [2]usize };
+
+const Course = struct {
+    parts: []const Part = &.{},
+    chapters: []const Chapter = &.{},
+    paths: []const LearningPath = &.{},
+
+    fn chapterOf(course: Course, number: usize) ?Chapter {
+        for (course.chapters) |c| {
+            if (c.first <= number and number <= c.last) return c;
+        }
+        return null;
+    }
+
+    /// The part an exercise belongs to: a checkpoint's number is its part's.
+    fn partOf(course: Course, file: []const u8) ?usize {
+        if (checkpointNumber(file)) |c| return c;
+        const chapter = course.chapterOf(exerciseNumber(file).?) orelse return null;
+        return chapter.part;
+    }
+
+    fn partTitle(course: Course, number: usize) []const u8 {
+        for (course.parts) |p| {
+            if (p.number == number) return p.title;
+        }
+        return "";
+    }
+};
+
+fn readCourse(b: *std.Build) Course {
+    const a = b.allocator;
+    const text = b.build_root.handle.readFileAlloc(b.graph.io, "README.md", a, .limited(1 << 22)) catch return .{};
+    var parts: std.ArrayList(Part) = .empty;
+    var chapters: std.ArrayList(Chapter) = .empty;
+    var paths: std.ArrayList(LearningPath) = .empty;
+    var section: enum { other, part, paths } = .other;
+    var lines = std.mem.splitScalar(u8, text, '\n');
+    while (lines.next()) |raw| {
+        const line = std.mem.trimEnd(u8, raw, "\r ");
+        if (std.mem.startsWith(u8, line, "## ")) {
+            section = .other;
+            if (std.mem.startsWith(u8, line, "## Part ")) {
+                // "## Part VII: from the transistor"
+                const rest = line["## Part ".len..];
+                const colon = std.mem.indexOfScalar(u8, rest, ':') orelse continue;
+                const number = parseRoman(rest[0..colon]) orelse continue;
+                parts.append(a, .{ .number = number, .title = std.mem.trim(u8, rest[colon + 1 ..], " ") }) catch @panic("OOM");
+                section = .part;
+            } else if (std.mem.eql(u8, line, "## Learning paths")) {
+                section = .paths;
+            }
+            continue;
+        }
+        if (section == .other or !std.mem.startsWith(u8, line, "|")) continue;
+        var cells = std.mem.splitScalar(u8, line[1..], '|');
+        const first = std.mem.trim(u8, cells.next() orelse continue, " ");
+        const second = std.mem.trim(u8, cells.next() orelse continue, " ");
+        var ranges: std.ArrayList([2]usize) = .empty;
+        var it: RangeIterator = .{ .text = second };
+        while (it.next()) |r| ranges.append(a, r) catch @panic("OOM");
+        if (ranges.items.len == 0) continue; // a header row, or a path with no exercises of its own
+        switch (section) {
+            .part => {
+                // | 42. Cheating our way past the transistor | 209–210 | ... |
+                const dot = std.mem.indexOf(u8, first, ". ") orelse continue;
+                const number = std.fmt.parseInt(usize, first[0..dot], 10) catch continue;
+                chapters.append(a, .{
+                    .number = number,
+                    .title = first[dot + 2 ..],
+                    .part = parts.items[parts.items.len - 1].number,
+                    .first = ranges.items[0][0],
+                    .last = ranges.items[ranges.items.len - 1][1],
+                }) catch @panic("OOM");
+            },
+            .paths => paths.append(a, .{ .goal = plainGoal(a, first), .ranges = ranges.items }) catch @panic("OOM"),
+            .other => unreachable,
+        }
+    }
+    return .{ .parts = parts.items, .chapters = chapters.items, .paths = paths.items };
+}
+
+fn parseRoman(s: []const u8) ?usize {
+    if (s.len == 0) return null;
+    var total: usize = 0;
+    var prev: usize = 0;
+    var i = s.len;
+    while (i > 0) {
+        i -= 1;
+        const v: usize = switch (s[i]) {
+            'I' => 1,
+            'V' => 5,
+            'X' => 10,
+            'L' => 50,
+            else => return null,
+        };
+        if (v < prev) total -= v else total += v;
+        prev = @max(prev, v);
+    }
+    return total;
+}
+
+fn toRoman(buf: []u8, n: usize) []const u8 {
+    const table = [_]struct { usize, []const u8 }{
+        .{ 50, "L" }, .{ 40, "XL" }, .{ 10, "X" }, .{ 9, "IX" }, .{ 5, "V" }, .{ 4, "IV" }, .{ 1, "I" },
+    };
+    var len: usize = 0;
+    var left = n;
+    for (table) |t| {
+        while (left >= t[0] and len + t[1].len <= buf.len) {
+            @memcpy(buf[len..][0..t[1].len], t[1]);
+            len += t[1].len;
+            left -= t[0];
+        }
+    }
+    return buf[0..len];
+}
+
+/// The exercise ranges in a README cell: "001–025, 040–053", "chapter 30
+/// (156–160)", "001 to 245 in order", "209–210". Exercise numbers have
+/// three digits, which keeps "chapters 1–4" and "10-411" out.
+const RangeIterator = struct {
+    text: []const u8,
+    i: usize = 0,
+
+    fn next(it: *RangeIterator) ?[2]usize {
+        while (it.i < it.text.len) {
+            const from = it.number() orelse {
+                it.i += 1;
+                continue;
+            };
+            for ([_][]const u8{ "–", "-", " to " }) |sep| {
+                if (std.mem.startsWith(u8, it.text[it.i..], sep)) {
+                    const save = it.i;
+                    it.i += sep.len;
+                    if (it.number()) |to| return .{ from, to };
+                    it.i = save;
+                }
+            }
+            return .{ from, from };
+        }
+        return null;
+    }
+
+    /// A three-digit number (with an optional letter: 190a) at it.i, not
+    /// part of a longer word or number.
+    fn number(it: *RangeIterator) ?usize {
+        const s = it.text;
+        const i = it.i;
+        if (i + 3 > s.len) return null;
+        if (i > 0 and (std.ascii.isAlphanumeric(s[i - 1]) or s[i - 1] == '-' or s[i - 1] == '.' or s[i - 1] == '/')) return null;
+        for (s[i .. i + 3]) |ch| if (!std.ascii.isDigit(ch)) return null;
+        var end = i + 3;
+        if (end < s.len and std.ascii.isLower(s[end])) end += 1;
+        if (end < s.len and std.ascii.isAlphanumeric(s[end])) return null;
+        it.i = end;
+        return std.fmt.parseInt(usize, s[i .. i + 3], 10) catch null;
+    }
+};
+
+/// A learning path's goal as plain words: links become their text, and
+/// remarks in parentheses go, so "build an ML compiler (George Hotz's
+/// [Compilers for Machine Learning](...))" is "build an ML compiler".
+fn plainGoal(a: std.mem.Allocator, cell: []const u8) []const u8 {
+    var out: std.ArrayList(u8) = .empty;
+    var depth: usize = 0;
+    for (cell) |ch| {
+        switch (ch) {
+            '(' => depth += 1,
+            ')' => depth -|= 1,
+            '[', ']', '*', '`' => {},
+            else => if (depth == 0) out.append(a, ch) catch @panic("OOM"),
+        }
+    }
+    return std.mem.trim(u8, out.items, " ");
+}
+
+/// Whether every word of `query` starts a word of `goal`, ignoring case:
+/// "compiler", "maths", "llm" and "kernel" each pick out one path.
+fn goalMatches(goal: []const u8, query: []const u8) bool {
+    var wanted = std.mem.tokenizeAny(u8, query, " ,-_");
+    var any = false;
+    while (wanted.next()) |w| {
+        any = true;
+        var words = std.mem.tokenizeAny(u8, goal, " ,.;:'\"-");
+        const hit = while (words.next()) |word| {
+            if (std.ascii.startsWithIgnoreCase(word, w)) break true;
+        } else false;
+        if (!hit) return false;
+    }
+    return any;
+}
+
+// ── Which exercises to check ─────────────────────────────────────────────
+
+const Selection = struct {
+    /// One entry per exercise in `exercises`.
+    wanted: []bool,
+    /// For messages: "chapter 3, Ops from primitives", "Part V", ...
+    name: ?[]const u8,
+    /// -Dn or -Dcheckpoint: always recheck, and say no more than the result.
+    one: bool,
+    count: usize,
+};
+
+fn fail(comptime fmt: []const u8, args: anytype) noreturn {
+    std.debug.print(fmt ++ "\n", args);
+    std.process.exit(2);
+}
+
+fn select(b: *std.Build, check: *const Check, course: Course) Selection {
+    const a = b.allocator;
+    if (check.only) |n| {
+        if (n == 0 or n > last_number) fail("There is no exercise {d}. Pick 1 to {d}.", .{ n, last_number });
+    }
+    const checkpoints = exercises.len - numbered;
+    if (check.checkpoint) |c| {
+        if (c == 0 or c > checkpoints) fail("There is no checkpoint {d}. Pick 1 to {d}.", .{ c, checkpoints });
+    }
+    const no_map = "README.md has no chapter tables to read the course's map from.";
+    var chapter: ?Chapter = null;
+    if (check.chapter) |n| {
+        if (course.chapters.len == 0) fail("{s}", .{no_map});
+        for (course.chapters) |c| {
+            if (c.number == n) chapter = c;
+        }
+        if (chapter == null) fail("There is no chapter {d}. Pick 1 to {d} (README.md's chapter tables).", .{ n, course.chapters[course.chapters.len - 1].number });
+    }
+    var part: ?usize = null;
+    if (check.part) |s| {
+        if (course.parts.len == 0) fail("{s}", .{no_map});
+        part = std.fmt.parseInt(usize, s, 10) catch parseRoman(s) orelse fail("-Dpart wants a number, like -Dpart=5 or -Dpart=V.", .{});
+        if (std.mem.eql(u8, course.partTitle(part.?), "")) {
+            var buf: [8]u8 = undefined;
+            fail("There is no Part {d}. Pick 1 to {d} (I to {s}).", .{ part.?, course.parts.len, toRoman(&buf, course.parts.len) });
+        }
+    }
+    var path: ?LearningPath = null;
+    if (check.path) |q| path = findPath(course, q);
+
+    var wanted = a.alloc(bool, exercises.len) catch @panic("OOM");
+    const filtered = check.chapter != null or check.part != null or check.path != null;
+    // Numbered exercises first; then each checkpoint, which belongs to a
+    // selection that holds every numbered exercise of its part.
+    for (exercises, 0..) |ex, i| {
+        const n = exerciseNumber(ex.file) orelse {
+            wanted[i] = false;
+            continue;
+        };
+        var ok = check.checkpoint == null;
+        if (check.only) |want| ok = ok and n == want;
+        if (chapter) |c| ok = ok and c.first <= n and n <= c.last;
+        if (part) |p| ok = ok and course.partOf(ex.file) == p;
+        if (path) |pa| ok = ok and for (pa.ranges) |r| {
+            if (r[0] <= n and n <= r[1]) break true;
+        } else false;
+        wanted[i] = ok;
+    }
+    for (exercises, 0..) |ex, i| {
+        const c = checkpointNumber(ex.file) orelse continue;
+        var ok = check.only == null and (check.checkpoint == null or check.checkpoint.? == c);
+        if (ok and filtered) {
+            var members: usize = 0;
+            for (exercises, 0..) |other, j| {
+                if (exerciseNumber(other.file) == null or course.partOf(other.file) != c) continue;
+                members += 1;
+                if (!wanted[j]) ok = false;
+            }
+            if (members == 0) ok = false;
+        }
+        wanted[i] = ok;
+    }
+
+    var count: usize = 0;
+    for (wanted) |w| count += @intFromBool(w);
+    if (count == 0) {
+        if (check.only) |n| fail("There is no exercise {d}{s}.", .{ n, if (filtered) " in that selection" else "" });
+        fail("Those options together select no exercises.", .{});
+    }
+
+    var name: ?[]const u8 = null;
+    if (chapter) |c| name = b.fmt("chapter {d} ({s})", .{ c.number, c.title });
+    if (part) |p| {
+        var buf: [8]u8 = undefined;
+        name = b.fmt("Part {s} ({s})", .{ toRoman(&buf, p), course.partTitle(p) });
+    }
+    if (path) |pa| name = b.fmt("the path to {s}", .{pa.goal});
+    if ((chapter != null and part != null) or (path != null and (chapter != null or part != null))) name = "that selection";
+    return .{ .wanted = wanted, .name = name, .one = check.only != null or check.checkpoint != null, .count = count };
+}
+
+fn findPath(course: Course, query: []const u8) LearningPath {
+    const p = std.debug.print;
+    if (course.paths.len == 0) fail("README.md has no learning paths table.", .{});
+    if (std.ascii.eqlIgnoreCase(query, "list")) {
+        p("The learning paths in README.md:\n", .{});
+        printPaths(course, null);
+        p("Pick one by its number, or by a word of its goal that no other path has: -Dpath=compiler\n", .{});
+        std.process.exit(0);
+    }
+    var match: ?LearningPath = null;
+    var matches: usize = 0;
+    if (std.fmt.parseInt(usize, query, 10)) |k| {
+        if (k >= 1 and k <= course.paths.len) return course.paths[k - 1];
+    } else |_| {
+        for (course.paths) |pa| {
+            if (goalMatches(pa.goal, query)) {
+                match = pa;
+                matches += 1;
+            }
+        }
+        if (matches == 1) return match.?;
+    }
+    if (matches > 1) {
+        p("More than one learning path matches \"{s}\":\n", .{query});
+        printPaths(course, query);
+    } else {
+        p("No learning path matches \"{s}\". The paths in README.md:\n", .{query});
+        printPaths(course, null);
+    }
+    fail("Pick one by its number, or by a word of its goal that no other path has: -Dpath=compiler", .{});
+}
+
+/// The paths, or only those matching `query`, with the exercises each takes.
+fn printPaths(course: Course, query: ?[]const u8) void {
+    const p = std.debug.print;
+    for (course.paths, 1..) |pa, k| {
+        if (query) |q| if (!goalMatches(pa.goal, q)) continue;
+        p("  -Dpath={d}  {s}  (", .{ k, pa.goal });
+        for (pa.ranges, 0..) |r, j| {
+            if (j > 0) p(", ", .{});
+            if (r[0] == r[1]) p("{d:0>3}", .{r[0]}) else p("{d:0>3}–{d:0>3}", .{ r[0], r[1] });
+        }
+        p(")\n", .{});
+    }
+}
+
+// ── Remembered passes ────────────────────────────────────────────────────
 
 /// A fingerprint of an exercise file (and the compiler), for remembering passes.
 fn fingerprint(contents: []const u8) [16]u8 {
@@ -327,25 +713,70 @@ fn fingerprint(contents: []const u8) [16]u8 {
     return std.fmt.hex(h.final());
 }
 
+/// Where passes are remembered: .zig-cache/zigrad/<dir>/<name>, one small
+/// file per exercise, holding the fingerprint of the version that passed.
+fn memoPath(b: *std.Build, dir: []const u8, ex: Exercise) []const u8 {
+    return b.pathJoin(&.{ "zigrad", dir, ex.file[0 .. ex.file.len - ".zig".len] });
+}
+
+/// Whether this exercise, as it is now in `dir`, passed before.
+fn passedBefore(b: *std.Build, dir: []const u8, ex: Exercise) bool {
+    const io = b.graph.io;
+    const contents = b.build_root.handle.readFileAlloc(io, b.pathJoin(&.{ dir, ex.file }), b.allocator, .limited(1 << 24)) catch return false;
+    const old = b.cache_root.handle.readFileAlloc(io, memoPath(b, dir, ex), b.allocator, .limited(64)) catch return false;
+    return std.mem.eql(u8, old, &fingerprint(contents));
+}
+
+// ── The build step ───────────────────────────────────────────────────────
+
 fn make(step: *std.Build.Step, options: std.Build.Step.MakeOptions) !void {
     _ = options;
     const check: *Check = @fieldParentPtr("step", step);
     const b = step.owner;
-    const p = std.debug.print;
+    const course = readCourse(b);
+    const selection = select(b, check, course);
 
-    if (check.only) |n| {
-        if (n == 0 or n > last_number) {
-            p("There is no exercise {d}. Pick 1 to {d}.\n", .{ n, last_number });
-            std.process.exit(2);
+    if (check.list) return list(b, check, course, selection);
+    if (check.progress) return progress(b, check, course, selection);
+
+    const io = b.graph.io;
+    const tty = std.Io.File.stderr().isTty(io) catch false;
+    while (true) {
+        const failed = try runChecks(b, check, selection);
+        if (failed == null and !(check.watch and selection.one)) {
+            finished(check, course, selection);
+            return;
+        }
+        if (!check.watch) std.process.exit(2);
+
+        // Watch the exercise that failed, or with -Dn every file it checks
+        // (still there after it passes, to try breaking it on purpose).
+        var files: std.ArrayList([]const u8) = .empty;
+        if (failed) |i| {
+            try files.append(b.allocator, b.pathJoin(&.{ check.dir, exercises[i].file }));
+        } else for (exercises, 0..) |ex, i| {
+            if (selection.wanted[i]) try files.append(b.allocator, b.pathJoin(&.{ check.dir, ex.file }));
+        }
+        const before = try b.allocator.alloc(?Stamp, files.items.len);
+        for (files.items, before) |f, *s| s.* = stamp(b, f);
+        std.debug.print("\nWatching {s}{s}: save to check again (Ctrl-C stops).\n", .{
+            files.items[0],
+            if (files.items.len > 1) b.fmt(" and {d} more", .{files.items.len - 1}) else "",
+        });
+        waitForChange(b, files.items, before);
+        if (tty) {
+            std.debug.print("\x1b[2J\x1b[3J\x1b[H", .{}); // clear the screen and its scrollback
+        } else {
+            std.debug.print("\n──── {s} changed, checking again ────\n\n", .{files.items[0]});
         }
     }
-    if (check.checkpoint) |c| {
-        if (c == 0 or c > exercises.len - numbered) {
-            p("There is no checkpoint {d}. Pick 1 to {d}.\n", .{ c, exercises.len - numbered });
-            std.process.exit(2);
-        }
-    }
-    const one = check.only != null or check.checkpoint != null;
+}
+
+/// Check the selected exercises in order. Returns the index of the first
+/// one that fails, after printing its error and hint, or null if all pass.
+fn runChecks(b: *std.Build, check: *const Check, selection: Selection) !?usize {
+    const p = std.debug.print;
+    const io = b.graph.io;
 
     // Put this zig first on PATH, so exercises that run `zig cc` (052)
     // use the same compiler as the build.
@@ -355,33 +786,24 @@ fn make(step: *std.Build.Step, options: std.Build.Step.MakeOptions) !void {
     const sep = if (@import("builtin").os.tag == .windows) ";" else ":";
     try env.put("PATH", b.fmt("{s}{s}{s}", .{ zig_dir, sep, old_path }));
 
-    // Where passes are remembered: one small file per exercise, holding the
-    // fingerprint of the version that passed.
-    const io = b.graph.io;
-    const memo_dir = b.pathJoin(&.{ "zigrad", check.dir });
-    b.cache_root.handle.createDirPath(io, memo_dir) catch {};
+    b.cache_root.handle.createDirPath(io, b.pathJoin(&.{ "zigrad", check.dir })) catch {};
 
     // Remembered passes are summarized in one line instead of one each.
     var skipped: usize = 0;
     var first_skipped: []const u8 = "";
     var last_skipped: []const u8 = "";
+    var done: usize = 0;
 
-    for (exercises, 0..) |ex, done| {
-        if (one) {
-            // "017_..." is exercise 17, "c2_..." is checkpoint 2
-            const is_checkpoint = ex.file[0] == 'c';
-            const digits = if (is_checkpoint) ex.file[1..2] else ex.file[0..3];
-            const number = std.fmt.parseInt(usize, digits, 10) catch unreachable;
-            const wanted = if (is_checkpoint) check.checkpoint else check.only;
-            if (wanted == null or wanted.? != number) continue;
-        }
+    for (exercises, 0..) |ex, index| {
+        if (!selection.wanted[index]) continue;
+        defer done += 1;
         const rel = b.pathJoin(&.{ check.dir, ex.file });
         const name = ex.file[0 .. ex.file.len - ".zig".len];
 
-        const memo = b.pathJoin(&.{ memo_dir, name });
+        const memo = memoPath(b, check.dir, ex);
         const contents = b.build_root.handle.readFileAlloc(io, rel, b.allocator, .limited(1 << 24)) catch "";
         const print = fingerprint(contents);
-        if (!check.fresh and !one) {
+        if (!check.fresh and !selection.one) {
             const old = b.cache_root.handle.readFileAlloc(io, memo, b.allocator, .limited(64)) catch "";
             if (std.mem.eql(u8, old, &print)) {
                 if (skipped == 0) first_skipped = name;
@@ -434,37 +856,57 @@ fn make(step: *std.Build.Step, options: std.Build.Step.MakeOptions) !void {
         }
 
         p("  ✗ {s}\n\n{s}\n", .{ name, result.stderr });
-        if (!one) {
-            const width = 40;
-            const filled = done * width / exercises.len;
-            p("Progress: [", .{});
-            for (0..width) |i| p("{s}", .{if (i < filled) "█" else "░"});
-            p("] {d}/{d}\n", .{ done, exercises.len });
+        if (!selection.one) {
+            p("Progress{s}{s}: [", .{ if (selection.name != null) " in " else "", selection.name orelse "" });
+            bar(done, selection.count, 40);
+            p("] {d}/{d}\n", .{ done, selection.count });
         }
         p("Hint: {s}\n\n", .{ex.hint});
-        p("Edit {s} and run `zig build` again.\n", .{rel});
+        if (check.watch) {
+            p("Edit {s}: it is checked again each time you save it.\n", .{rel});
+        } else {
+            p("Edit {s} and run the same `zig build` again (add -Dwatch to recheck on every save).\n", .{rel});
+        }
         if (std.mem.eql(u8, check.dir, "hard")) p("Too much for now? The fill-in version is exercises/{s}\n", .{ex.file});
         p("Really stuck? The answer is in solutions/{s}\n", .{ex.file});
-        std.process.exit(2);
+        return index;
     }
 
     if (skipped > 0) printSkipped(skipped, first_skipped, last_skipped);
+    return null;
+}
 
-    if (!one) {
-        p(
-            \\
-            \\All {d} exercises and checkpoints pass. From flat memory to transformers, from the
-            \\chain rule to tensor cores and warp shuffles, from UIR through rangeify
-            \\to kernels running on your own GPU: you've built every major piece of
-            \\tinygrad and the maths underneath it. And then the machine under that:
-            \\gates, a processor, a compiler, an operating system, a network stack and
-            \\a browser, from the transistor up.
-            \\
-            \\Next: read tinygrad's own source (github.com/tinygrad/tinygrad), and build
-            \\your own compiler: project/README.md. You'll recognize all of it.
-            \\
-        , .{exercises.len});
+/// What to say when everything selected passes.
+fn finished(check: *const Check, course: Course, selection: Selection) void {
+    const p = std.debug.print;
+    if (selection.one) return;
+    const hard = std.mem.eql(u8, check.dir, "hard");
+    if (selection.name) |name| {
+        p("\nAll {d} exercises of {s} pass{s}.\n", .{ selection.count, name, if (hard) " in hard mode" else "" });
+        const just_a_chapter = check.part == null and check.path == null;
+        if (check.chapter != null and just_a_chapter) {
+            const n = check.chapter.?;
+            if (!hard) p("Come back to it in a day or two in hard mode: zig build -Dhard -Dchapter={d}\n", .{n});
+            for (course.chapters) |c| {
+                if (c.number == n + 1) p("Next: chapter {d}, {s}: zig build{s} -Dchapter={d}\n", .{ c.number, c.title, if (hard) " -Dhard" else "", c.number });
+            }
+        }
+        p("Where you are overall: zig build -Dprogress\n", .{});
+        return;
     }
+    p(
+        \\
+        \\All {d} exercises and checkpoints pass. From flat memory to transformers, from the
+        \\chain rule to tensor cores and warp shuffles, from UIR through rangeify
+        \\to kernels running on your own GPU: you've built every major piece of
+        \\tinygrad and the maths underneath it. And then the machine under that:
+        \\gates, a processor, a compiler, an operating system, a network stack and
+        \\a browser, from the transistor up.
+        \\
+        \\Next: read tinygrad's own source (github.com/tinygrad/tinygrad), and build
+        \\your own compiler: project/README.md. You'll recognize all of it.
+        \\
+    , .{exercises.len});
 }
 
 /// Whether `zig test` reported skipped tests: its last line is then
@@ -481,4 +923,231 @@ fn printSkipped(count: usize, first: []const u8, last: []const u8) void {
     } else {
         std.debug.print("  ✓ {s} ... {s} ({d} passed before)\n", .{ first, last, count });
     }
+}
+
+fn bar(done: usize, total: usize, width: usize) void {
+    const filled = if (total == 0) 0 else done * width / total;
+    for (0..width) |i| std.debug.print("{s}", .{if (i < filled) "█" else "░"});
+}
+
+// ── -Dwatch ──────────────────────────────────────────────────────────────
+
+const Stamp = struct { mtime: i96, size: u64 };
+
+fn stamp(b: *std.Build, path: []const u8) ?Stamp {
+    const st = b.build_root.handle.statFile(b.graph.io, path, .{}) catch return null;
+    return .{ .mtime = st.mtime.nanoseconds, .size = st.size };
+}
+
+/// Sleep until one of the files changes. Polling a few stat() calls a
+/// second costs nothing, and works the same on Linux, macOS and Windows.
+/// A file that is missing for a moment (editors that save by renaming)
+/// is waited for, not reported as a change.
+fn waitForChange(b: *std.Build, files: []const []const u8, before: []const ?Stamp) void {
+    const io = b.graph.io;
+    while (true) {
+        io.sleep(.fromMilliseconds(300), .awake) catch {};
+        for (files, before) |f, old| {
+            const now = stamp(b, f) orelse continue;
+            if (old == null or now.mtime != old.?.mtime or now.size != old.?.size) {
+                // let the editor finish writing
+                io.sleep(.fromMilliseconds(100), .awake) catch {};
+                return;
+            }
+        }
+    }
+}
+
+// ── -Dlist and -Dprogress ────────────────────────────────────────────────
+
+const Status = struct { fill_in: []bool, hard: []bool };
+
+fn statuses(b: *std.Build) Status {
+    const s: Status = .{
+        .fill_in = b.allocator.alloc(bool, exercises.len) catch @panic("OOM"),
+        .hard = b.allocator.alloc(bool, exercises.len) catch @panic("OOM"),
+    };
+    for (exercises, 0..) |ex, i| {
+        s.fill_in[i] = passedBefore(b, "exercises", ex);
+        s.hard[i] = passedBefore(b, "hard", ex);
+    }
+    return s;
+}
+
+/// The first selected exercise not yet passed, in hard/ with -Dhard.
+fn nextUp(check: *const Check, selection: Selection, status: Status) ?usize {
+    const done = if (std.mem.eql(u8, check.dir, "hard")) status.hard else status.fill_in;
+    for (exercises, 0..) |_, i| {
+        if (selection.wanted[i] and !done[i]) return i;
+    }
+    return null;
+}
+
+fn list(b: *std.Build, check: *const Check, course: Course, selection: Selection) void {
+    const p = std.debug.print;
+    const status = statuses(b);
+    const next = nextUp(check, selection, status);
+    var part: ?usize = 0;
+    var chapter: ?usize = 0;
+    var counts = [2]usize{ 0, 0 };
+    p("First column: filled in (exercises/). Second: hard mode (hard/).\n✓ passed   · not yet   → next\n", .{});
+    for (exercises, 0..) |ex, i| {
+        if (!selection.wanted[i]) continue;
+        const this_part = course.partOf(ex.file);
+        if (this_part != part) {
+            part = this_part;
+            chapter = 0;
+            var buf: [8]u8 = undefined;
+            if (this_part) |n| p("\nPart {s}: {s}\n", .{ toRoman(&buf, n), course.partTitle(n) }) else p("\nNot in README.md's chapter tables\n", .{});
+        }
+        if (exerciseNumber(ex.file)) |n| {
+            const c = course.chapterOf(n);
+            const this_chapter: ?usize = if (c) |cc| cc.number else null;
+            if (this_chapter != chapter) {
+                chapter = this_chapter;
+                if (c) |cc| p("  {d}. {s}\n", .{ cc.number, cc.title });
+            }
+        } else if (chapter != null) {
+            chapter = null;
+            p("  Checkpoint\n", .{});
+        }
+        counts[0] += @intFromBool(status.fill_in[i]);
+        counts[1] += @intFromBool(status.hard[i]);
+        p("   {s} {s}  {s} {s}\n", .{
+            if (status.fill_in[i]) "✓" else "·",
+            if (status.hard[i]) "✓" else "·",
+            if (next == i) "→" else " ",
+            ex.file[0 .. ex.file.len - ".zig".len],
+        });
+    }
+    p("\n{d} of {d} pass filled in, {d} in hard mode.\n", .{ counts[0], selection.count, counts[1] });
+    printNext(check, course, selection, status);
+}
+
+fn printNext(check: *const Check, course: Course, selection: Selection, status: Status) void {
+    const p = std.debug.print;
+    const hard = std.mem.eql(u8, check.dir, "hard");
+    if (nextUp(check, selection, status)) |i| {
+        const ex = exercises[i];
+        const name = ex.file[0 .. ex.file.len - ".zig".len];
+        const flag = if (hard) " -Dhard" else "";
+        if (exerciseNumber(ex.file)) |n| {
+            if (course.chapterOf(n)) |c| {
+                p("Next{s}: {s}, in chapter {d} ({s}): zig build{s} -Dn={d}\n", .{ if (hard) " in hard mode" else "", name, c.number, c.title, flag, n });
+            } else p("Next: {s}: zig build{s} -Dn={d}\n", .{ name, flag, n });
+        } else p("Next: {s}: zig build{s} -Dcheckpoint={d}\n", .{ name, flag, checkpointNumber(ex.file).? });
+    } else {
+        p("Everything here passes{s}.\n", .{if (hard) " in hard mode" else ""});
+    }
+    if (hard) return;
+    // Spacing: the earliest chapter that is filled in but not yet done in
+    // hard mode is the one to redo from memory now.
+    for (course.chapters) |c| {
+        var members: usize = 0;
+        var filled: usize = 0;
+        var hard_done: usize = 0;
+        for (exercises, 0..) |ex, i| {
+            const n = exerciseNumber(ex.file) orelse continue;
+            if (!selection.wanted[i] or n < c.first or n > c.last) continue;
+            members += 1;
+            filled += @intFromBool(status.fill_in[i]);
+            hard_done += @intFromBool(status.hard[i]);
+        }
+        if (members > 0 and filled == members and hard_done < members) {
+            p("To make it stick: chapter {d} ({s}) is filled in, {d}/{d} done in hard mode: zig build -Dhard -Dchapter={d}\n", .{ c.number, c.title, hard_done, members, c.number });
+            return;
+        }
+    }
+}
+
+fn progress(b: *std.Build, check: *const Check, course: Course, selection: Selection) void {
+    const p = std.debug.print;
+    const status = statuses(b);
+    const title_width = 38;
+    const bar_width = 12;
+    p("{s: <38}  {s: <20}  {s}\n", .{ "", "fill in (exercises/)", "hard (hard/)" });
+
+    const Row = struct {
+        fn print(title: []const u8, s: Status, sel: Selection, comptime member: anytype, ctx: anytype) void {
+            var total: usize = 0;
+            var done = [2]usize{ 0, 0 };
+            for (exercises, 0..) |ex, i| {
+                if (!sel.wanted[i] or !member(ctx, ex)) continue;
+                total += 1;
+                done[0] += @intFromBool(s.fill_in[i]);
+                done[1] += @intFromBool(s.hard[i]);
+            }
+            if (total == 0) return;
+            pad(title, title_width);
+            for (done, 0..) |d, k| {
+                std.debug.print("  ", .{});
+                bar(d, total, bar_width);
+                std.debug.print(" {d: >3}/{d}", .{ d, total });
+                if (k == 0) for (0..3 -| digits(total)) |_| std.debug.print(" ", .{});
+            }
+            std.debug.print("\n", .{});
+        }
+    };
+    const inPart = struct {
+        fn f(ctx: struct { Course, usize }, ex: Exercise) bool {
+            return ctx[0].partOf(ex.file) == ctx[1];
+        }
+    }.f;
+    const inChapter = struct {
+        fn f(c: Chapter, ex: Exercise) bool {
+            const n = exerciseNumber(ex.file) orelse return false;
+            return c.first <= n and n <= c.last;
+        }
+    }.f;
+    const isCheckpoint = struct {
+        fn f(c: usize, ex: Exercise) bool {
+            return checkpointNumber(ex.file) == c;
+        }
+    }.f;
+    const unmapped = struct {
+        fn f(course_: Course, ex: Exercise) bool {
+            return course_.partOf(ex.file) == null;
+        }
+    }.f;
+    const everything = struct {
+        fn f(_: void, _: Exercise) bool {
+            return true;
+        }
+    }.f;
+
+    for (course.parts) |part| {
+        var buf: [8]u8 = undefined;
+        Row.print(b.fmt("Part {s}: {s}", .{ toRoman(&buf, part.number), part.title }), status, selection, inPart, .{ course, part.number });
+        for (course.chapters) |c| {
+            if (c.part == part.number) Row.print(b.fmt("  {d: >2}. {s}", .{ c.number, c.title }), status, selection, inChapter, c);
+        }
+        Row.print(b.fmt("      checkpoint {d}", .{part.number}), status, selection, isCheckpoint, part.number);
+    }
+    Row.print("Not in README.md's chapter tables", status, selection, unmapped, course);
+    p("\n", .{});
+    Row.print(if (selection.name != null) "Total" else "The whole course", status, selection, everything, {});
+    p("\n", .{});
+    printNext(check, course, selection, status);
+}
+
+fn digits(n: usize) usize {
+    return if (n < 10) 1 else 1 + digits(n / 10);
+}
+
+/// Print `s` cut or padded to `width` columns (counting UTF-8 characters).
+fn pad(s: []const u8, width: usize) void {
+    var cols: usize = 0;
+    var i: usize = 0;
+    while (i < s.len) {
+        const len = std.unicode.utf8ByteSequenceLength(s[i]) catch 1;
+        if (cols == width - 1 and i + len < s.len) {
+            std.debug.print("…", .{});
+            cols += 1;
+            break;
+        }
+        std.debug.print("{s}", .{s[i..@min(s.len, i + len)]});
+        i += len;
+        cols += 1;
+    }
+    while (cols < width) : (cols += 1) std.debug.print(" ", .{});
 }
