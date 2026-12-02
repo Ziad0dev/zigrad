@@ -206,3 +206,22 @@ c1_checkpoint_part_one | const n = @max(a.len, b.len); for (0..n) |k| { // k cou
 #
 # 279: the bound is the larger roof, either way round.
 279_mlp_on_your_cpu | @max(r.compute, r.memory)
+#
+# 280: a trap can only come from user mode, and the kernel can only enter
+# user mode with saved_user set (by `return`, which needs it, or `resume`,
+# which sets it). So at every trap saved_user is already 1:
+280_modes_in_gates | const machine_trap = \\ cause <= why; \\ saved_pc <= resume_at; \\ saved_flags <= {fn, fz, fc, fv}; \\ user <= 0; \\ r[13] <= other_sp; \\ other_sp <= r[13]; \\ pc <= vector; ;
+# 281: a Verilog case label's width doesn't change its value, and an empty
+# default is what a case without one does:
+281_mmu_in_gates | const tlb_registers = \\ case (reg_off) \\ 13'h040: index <= reg_wdata[2:0]; \\ 12'h048: physical <= reg_wdata; \\ 12'h044: entries[index] <= {reg_wdata[0], reg_wdata[1], reg_wdata[31:12], physical[31:12]}; \\ default: ; \\ endcase ;
+281_mmu_in_gates | const tlb_registers = \\ case (reg_off) \\ 11'h040: index <= reg_wdata[2:0]; \\ 12'h048: physical <= reg_wdata; \\ 12'h044: entries[index] <= {reg_wdata[0], reg_wdata[1], reg_wdata[31:12], physical[31:12]}; \\ default: ; \\ endcase ;
+281_mmu_in_gates | const tlb_registers = \\ case (reg_off) \\ 12'h040: index <= reg_wdata[2:0]; \\ 12'h048: physical <= reg_wdata; \\ 13'h044: entries[index] <= {reg_wdata[0], reg_wdata[1], reg_wdata[31:12], physical[31:12]}; \\ default: ; \\ endcase ;
+281_mmu_in_gates | const tlb_registers = \\ case (reg_off) \\ 12'h040: index <= reg_wdata[2:0]; \\ 12'h048: physical <= reg_wdata; \\ 11'h044: entries[index] <= {reg_wdata[0], reg_wdata[1], reg_wdata[31:12], physical[31:12]}; \\ default: ; \\ endcase ;
+281_mmu_in_gates | const tlb_registers = \\ case (reg_off) \\ 12'h040: index <= reg_wdata[2:0]; \\ 12'h048: physical <= reg_wdata; \\ 12'h044: entries[index] <= {reg_wdata[0], reg_wdata[1], reg_wdata[31:12], physical[31:12]}; \\ endcase ;
+# 283: (crc << 1) always has bit 0 clear, so & 127 and & 126 are identical;
+# and sd_frame's return value is unused (this C dialect has no void):
+283_sd_from_c | const sd_crc7 = \\int crc7(char *bytes, int n) { \\ int crc = 0; \\ for (int i = 0; i < n; i++) { \\ for (int k = 7; k >= 0; k--) { \\ int bit = (bytes[i] >> k) & 1; \\ int top = (crc >> 6) & 1; \\ crc = (crc << 1) & 126; \\ if (top != bit) crc = crc ^ 9; \\ } \\ } \\ return crc; \\} \\ ;
+283_sd_from_c | const sd_frame = \\int sd_frame(char *frame, int cmd, int arg) { \\ frame[0] = 0x40 | cmd; \\ frame[1] = (arg >> 24) & 255; \\ frame[2] = (arg >> 16) & 255; \\ frame[3] = (arg >> 8) & 255; \\ frame[4] = arg & 255; \\ frame[5] = (crc7(frame, 5) << 1) | 1; \\} \\ ;
+# 284: root_entries * 32 is always a multiple of 32, so adding 510 or 511
+# before dividing by 512 gives the same quotient for every non-negative count:
+284_fat_in_c | const fat_layout = \\ root_start = reserved + fat_copies * fat_sectors; \\ data_start = root_start + (root_entries * 32 + 510) / 512; \\ ; const fat_cluster_sector = \\int cluster_sector(int c) { return data_start + (c - 2) * per_cluster; } \\ ;
