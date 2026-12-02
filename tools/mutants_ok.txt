@@ -158,3 +158,6 @@ c1_checkpoint_part_one | const n = @max(a.len, b.len); for (0..n) |k| { // k cou
 278_arm_backend | e.start < open and e.end > open and e.end <= close
 278_arm_backend | e.start < open and e.end >= open and e.end < close
 278_arm_backend | iv.get(active.items[last.?]).?.end >= me.end
+#
+# 279: the bound is the larger roof, either way round.
+279_mlp_on_your_cpu | @max(r.compute, r.memory)
