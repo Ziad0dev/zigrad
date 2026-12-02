@@ -1,0 +1,3 @@
+# x DIV 0 is -1 (tinygrad says 0)
+%q = div 7 0
+%t = assert %q -1

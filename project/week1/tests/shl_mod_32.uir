@@ -1,0 +1,3 @@
+# shifts by 33 MOD 32 = 1
+%s = shl 1 33
+%t = assert %s 2

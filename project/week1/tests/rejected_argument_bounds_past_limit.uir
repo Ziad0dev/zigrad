@@ -1,0 +1,8 @@
+# the argument's bounds, not its value: y + 0 could be 3
+%x = param [] [0 2] slot=0 dtype=i32 addrspace=ALU
+%v = index [10 20 30] %x
+%y = param [] [0 3] slot=0 dtype=i32 addrspace=ALU
+%y1 = add %y 0
+%inner = call %v %y1
+%c = call %inner 1
+%t = assert %c 20

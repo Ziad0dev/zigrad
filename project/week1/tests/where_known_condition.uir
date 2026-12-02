@@ -1,0 +1,7 @@
+# x < 10 is always true for x in [0, 3], so the WHERE is just x
+%x = param [] [0 3] slot=0 dtype=i32 addrspace=ALU
+%p = cmplt %x 10
+%w = where %p %x 100
+%v = index [10 20 30 40] %w
+%c = call %v 2
+%t = assert %c 30

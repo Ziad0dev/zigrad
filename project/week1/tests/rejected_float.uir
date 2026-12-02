@@ -1,0 +1,3 @@
+# floats come in week 3
+%a = add 1 2.5
+%t = assert %a 3

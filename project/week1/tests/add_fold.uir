@@ -1,0 +1,3 @@
+# 10-411.com's week 1 example
+%sum = add 2 3
+%test = assert %sum 5

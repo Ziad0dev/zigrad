@@ -1,0 +1,2 @@
+# the program's return value is a scalar
+%t = assert [1 2] [1 2]

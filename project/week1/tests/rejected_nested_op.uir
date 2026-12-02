@@ -1,0 +1,2 @@
+%v = add (add 1 2) 3
+%t = assert %v 6

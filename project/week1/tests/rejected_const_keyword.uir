@@ -1,0 +1,2 @@
+%a = const 7
+%t = assert %a 7

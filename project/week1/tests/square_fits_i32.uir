@@ -1,0 +1,8 @@
+# 46340 squared fits an i32, so x*x is never negative
+%x = param [] [0 46340] slot=0 dtype=i32 addrspace=ALU
+%s = mul %x %x
+%p = cmplt %s 0
+%i = cast %p dtype=i32
+%v = index [7] %i
+%c = call %v 46340
+%t = assert %c 7

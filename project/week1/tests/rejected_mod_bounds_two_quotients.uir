@@ -1,0 +1,6 @@
+# [5, 10] MOD 5 is [0, 4]: index 4 is past the end
+%x = param [] [5 10] slot=0 dtype=i32 addrspace=ALU
+%m = mod %x 5
+%v = index [10 20 30 40] %m
+%c = call %v 5
+%t = assert %c 10

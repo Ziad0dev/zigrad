@@ -1,0 +1,2 @@
+%q = div 7 0
+%t = assert %q 0

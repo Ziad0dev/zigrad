@@ -1,0 +1,2 @@
+%s = shl 1 33
+%t = assert %s 0

@@ -1,0 +1,6 @@
+# 32..33 shifts by 0..1, so 1 SHL x is 1..2
+%x = param [] [32 33] slot=0 dtype=i32 addrspace=ALU
+%e = shl 1 %x
+%v = index [10 20 30] %e
+%c = call %v 33
+%t = assert %c 30

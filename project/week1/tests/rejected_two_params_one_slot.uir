@@ -1,0 +1,5 @@
+%x = param [] slot=0 dtype=i32 addrspace=ALU
+%y = param [] [0 9] slot=0 dtype=i32 addrspace=ALU
+%s = add %x %y
+%v = call %s 3
+%t = assert %v 6

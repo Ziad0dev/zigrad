@@ -1,0 +1,3 @@
+# C's / says -3; the spec says -4
+%q = div -7 2
+%t = assert %q -3

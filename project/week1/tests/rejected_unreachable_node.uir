@@ -1,0 +1,2 @@
+%unused = add 1 2
+%t = assert 3 3

@@ -1,0 +1,5 @@
+# week1.pdf: [0, 2] is safe for three elements
+%i = param [] [0 2] slot=0 dtype=i32 addrspace=ALU
+%v = index [10 20 30] %i
+%c = call %v 1
+%t = assert %c 20

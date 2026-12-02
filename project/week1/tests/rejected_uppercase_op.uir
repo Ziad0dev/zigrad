@@ -1,0 +1,2 @@
+%a = ADD 1 2
+%t = assert %a 3
