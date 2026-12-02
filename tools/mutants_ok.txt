@@ -142,3 +142,8 @@ c1_checkpoint_part_one | const n = @max(a.len, b.len); for (0..n) |k| { // k cou
 240_shell | const shell_cat_rm = \\int cat(char *name) { \\ int i = find(name); \\ if (i < 0) return puts("cat: no such file\n"); \\ for (int k = 0; k < sizes[i]; k++) putchar(data[i * 256 + k]); \\ return 0; \\} \\int rm(char *name) { \\ int i = find(name); \\ if (i < 0) return puts("rm: no such file\n"); \\ used[i] = 0; \\ return 1; \\} \\ ;
 240_shell | const shell_cat_rm = \\int cat(char *name) { \\ int i = find(name); \\ if (i < 0) return puts("cat: no such file\n"); \\ for (int k = 0; k < sizes[i]; k++) putchar(data[i * 256 + k]); \\} \\int rm(char *name) { \\ int i = find(name); \\ if (i < 0) return puts("rm: no such file\n"); \\ used[i] = 0; \\ return 0; \\} \\ ;
 240_shell | const shell_cat_rm = \\int cat(char *name) { \\ int i = find(name); \\ if (i < 0) return puts("cat: no such file\n"); \\ for (int k = 0; k < sizes[i]; k++) putchar(data[i * 256 + k]); \\ return 1; \\} \\int rm(char *name) { \\ int i = find(name); \\ if (i < 0) return puts("rm: no such file\n"); \\ used[i] = 0; \\ return 0; \\} \\ ;
+#
+# 277: hi * m can't be exactly 2^32 at the first s where hi * e < 2^s: that
+# needs hi and m both powers of two with hi < 2^31, and a search over every
+# d < 2000 and every power-of-two hi finds none. So `<=` picks the same plan.
+277_no_divide | top * e < two_s and top * m <= (1 << 32)

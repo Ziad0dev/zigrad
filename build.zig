@@ -273,6 +273,9 @@ const exercises = [_]Exercise{
     .{ .file = "244_dynamic_linking.zig", .hint = "The entry: `name:` then `ldr pc, .Lslot{n}`; `.Lslot{n}: .word .Lstub{n}`; `.Lstub{n}: mov r12, #{n}`; `swi {dynamic_swi}`. The dynamic linker: look the import's name up in library.image.symbols, board.write it into program.slot(n), and set cpu.r[PC] to it." },
     .{ .file = "245_browser.zig", .hint = "The path is rest[slash..]; the port is 80 unless given. The request: GET {path} HTTP/1.0, then Host: {host}, each ending in \\r\\n, then one more \\r\\n. The body follows the first \\r\\n\\r\\n. &#65; is parseInt of what follows the #. After an entity, carry on at semi + 1. A word moves to the next line when line_len + 1 + its length is more than the width." },
     .{ .file = "c7_checkpoint_part_seven.zig", .hint = "encodeImm: rotate the value LEFT by 2 * rotate until it fits 8 bits. Overflow: the result's sign differs from both inputs'. translate: the page is addr >> 12. checksum: fold while anything is above bit 15. seqBefore: the sign of a -% b." },
+    // ── Part VIII: the compiler on the computer you built (capstone-arm)
+    .{ .file = "276_fixed_point.zig", .hint = "Q16.16 is x times 2^16, rounded (@round). In __fixmul: al is a minus ah shifted left 16 (sub with a shifted operand); al*bl is unsigned, so its shift brings in zeros (lsr, not asr); the last line adds ah*bh shifted LEFT by 16 to r12." },
+    .{ .file = "277_no_divide.zig", .hint = "A power of two has a single bit set: c & (c - 1) is 0. Magic: both conditions must hold, top * e below 2^s (exact) and top * m below 2^32 (fits the mul). The quotient comes from the product's HIGH bits, which are unsigned. The fix-up: teq r1, r3 sets N when the signs differ; then submi and addmi." },
 };
 
 /// How many of those are numbered exercises; the rest are checkpoints.
