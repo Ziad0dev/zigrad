@@ -43,14 +43,11 @@
 089_dropout | uniform(seed, i) > p
 126_bandits | rand.float(f64) <= a.epsilon
 #
-# Tolerances and epsilons a factor of 10 either way, or a tie at the
+# A rounding tolerance a factor of 10 either way, or a tie at the
 # tolerance itself:
 131_convexity | f((a + b) / 2) >= (f(a) + f(b)) / 2 + 1e-12
 131_convexity | f((a + b) / 2) > (f(a) + f(b)) / 2 + 1e-13
 131_convexity | f((a + b) / 2) > (f(a) + f(b)) / 2 + 1e-11
-132_adagrad_rmsprop | o.lr * g / (@sqrt(o.g2) - 1e-8)
-132_adagrad_rmsprop | o.lr * g / (@sqrt(o.g2) + 1e-9)
-132_adagrad_rmsprop | o.lr * g / (@sqrt(o.g2) + 1e-7)
 #
 # Ties between equal types: rank(a) == rank(b) only when a == b.
 181_weak_dtypes | if (rank(a) > rank(b)) a else b
