@@ -86,11 +86,18 @@ c1_checkpoint_part_one | const n = @max(a.len, b.len); for (0..n) |k| { // k cou
 209_transistors | orGate(andGate(b, a), andGate(ab, carry_in))
 209_transistors | orGate(andGate(a, b), andGate(carry_in, ab))
 #
-# Verilog cuts a value to the width of what it is assigned to, and a shift
-# by 32 or more already gives 0:
+# Verilog cuts a value to the width of what it is assigned to, a logical
+# shift by 32 or more already gives 0, and an arithmetic shift by 32 already
+# gives 32 copies of the sign bit (so n = 32 may take either branch):
 219_datapath | const adder_flags = \\ y = sum[32:0]; \\ c = sum[32]; \\ v = (x[31] ^ y[31]) & (w[31] ^ y[31]); ;
 219_datapath | const right_shifts = \\ LSR: begin \\ out = (n <= 32) ? value >> n : 0; \\ c_out = (n <= 32) ? value[n - 1] : 0; \\ end \\ ASR: begin \\ if (n < 32) begin \\ out = $signed(value) >>> n; \\ c_out = value[n - 1]; \\ end else begin \\ out = {32{value[31]}}; \\ c_out = value[31]; \\ end \\ end ;
 219_datapath | const right_shifts = \\ LSR: begin \\ out = (n < 33) ? value >> n : 0; \\ c_out = (n <= 32) ? value[n - 1] : 0; \\ end \\ ASR: begin \\ if (n < 32) begin \\ out = $signed(value) >>> n; \\ c_out = value[n - 1]; \\ end else begin \\ out = {32{value[31]}}; \\ c_out = value[31]; \\ end \\ end ;
+219_datapath | const right_shifts = \\ LSR: begin \\ out = (n < 32) ? value >> n : 0; \\ c_out = (n <= 32) ? value[n - 1] : 0; \\ end \\ ASR: begin \\ if (n <= 32) begin \\ out = $signed(value) >>> n; \\ c_out = value[n - 1]; \\ end else begin \\ out = {32{value[31]}}; \\ c_out = value[31]; \\ end \\ end ;
+219_datapath | const right_shifts = \\ LSR: begin \\ out = (n < 32) ? value >> n : 0; \\ c_out = (n <= 32) ? value[n - 1] : 0; \\ end \\ ASR: begin \\ if (n < 33) begin \\ out = $signed(value) >>> n; \\ c_out = value[n - 1]; \\ end else begin \\ out = {32{value[31]}}; \\ c_out = value[31]; \\ end \\ end ;
+219_datapath | const right_shifts = \\ LSR: begin \\ out = (n < 32) ? value >> n : 0; \\ c_out = (n <= 32) ? value[n - 1] : 0; \\ end \\ ASR: begin \\ if (n < 32) begin \\ out = $signed(value) >>> n; \\ c_out = value[n - 1]; \\ end else begin \\ out = {33{value[31]}}; \\ c_out = value[31]; \\ end \\ end ;
+#
+# {2'b1, ...} is 11 bits; shift has 10, so the extra 0 on top is cut off:
+212_uart_tx | const shift_body = \\ if (clk_count == CLKS_PER_BIT - 1) begin \\ clk_count <= 0; \\ shift <= {2'b1, shift[9:1]}; \\ bits_left <= bits_left - 1; \\ end else begin \\ clk_count <= clk_count + 1; \\ end ;
 #
 # The distance is shifted right by 2 afterwards, and addresses are multiples
 # of 4, so one byte less rounds to the same word count:
