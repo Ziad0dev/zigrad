@@ -29,7 +29,7 @@
 //
 //   * every kernel body (a CALL's src[0], 194) becomes one C function,
 //     all of them in ONE file, compiled by one zig cc run (195 ran zig cc
-//     once per kernel: a second or more for a training step);
+//     once per kernel, and paid its start-up cost every time);
 //   * two CALLs with the same body (the same UOp: 194 renumbered the
 //     PARAMs and ranges so that they would be) share one function;
 //   * each CALL's arguments are its buffers, read through any AFTERs
