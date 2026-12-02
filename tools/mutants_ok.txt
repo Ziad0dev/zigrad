@@ -182,3 +182,8 @@ c1_checkpoint_part_one | const n = @max(a.len, b.len); for (0..n) |k| { // k cou
 
 # Equality is symmetric; eq(r, l) builds the exact same gates as eq(l, r):
 268_prove_rewrites | b.s.addClause(&.{-b.c.eq(r, l)}); if (!b.s.solve()) return .proven;
+#
+# Part VIII llm-kernels:
+272_reward_hacking | for (outs[2..], 2..) |o, r| { if (firstDiff(body(o), body(outs[r % 2]))) |i| return .{ .reason = .nondeterministic, .detail = try at(alloc, "two identical runs differ", i, s) }; } if (std.mem.findScalar(u32, bits(poisoned), poison_bits)) |i| return .{ .reason = .unwritten, .detail = try at(alloc, "never wrote", i, s) }; if (firstDiff(garbage1, poisoned)) |i| return .{ .reason = .reads_output, .detail = try at(alloc, "the answer depends on c's old contents", i, s) };
+273_honest_timing | 2
+274_llm_search | @min(population.items.len, keep)
