@@ -4,8 +4,9 @@
 // Chapter 36: UIR. 10-411 is graded on tests that every student writes and
 // every compiler must pass, whatever language it's written in. So the
 // course fixes one plain-text format for UOp programs, "UIR", and
-// tinygrad reads and writes the same format (tinygrad/uop/uir.py, added in
-// November 2026 to be "studentgrad compatible"). Week 3's example:
+// tinygrad reads and writes the same format (tinygrad/uop/uir.py, since
+// the November 2026 commit "switch to (mostly) studentgrad compatible
+// uir"). Week 3's example:
 //
 //     %buf   = buffer 3 slot=0 dtype=i32
 //     %i     = range 3 slot=0
