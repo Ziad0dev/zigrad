@@ -213,6 +213,8 @@ const exercises = [_]Exercise{
     .{ .file = "188_uir_run.zig", .hint = "An index is in bounds when it's in [0, length). A STORE fits each value to the buffer's dtype. AFTER runs its deps first; END runs its body once per step of its loops." },
     .{ .file = "189_uir_movement.zig", .hint = "EXPAND copies all of x once per position of the new axes. PERMUTE: input axis perm[i] gets output index i. PAD adds the offset to each index; SHRINK reads at index + offset." },
     .{ .file = "190_tests_due_monday.zig", .hint = "Each bug hides somewhere: division needs a negative number, a permute 3 axes, a reduce a non-square shape, a pad an asymmetric offset, and AFTER a read after a write." },
+    .{ .file = "190a_week_one.zig", .hint = "A def is a name, then spaces, then =. A bool's interval is [1, 1] when 0 isn't in it. MOD: same floor quotient at both ends, else [d + 1, 0] for d < 0. k is y MOD 32. Skip a CALL's src[0] when not entering calls. A CALL costs 1 plus its body's scope." },
+    .{ .file = "190b_week_one_tests.zig", .hint = "DIV by 0 is -1, not 0. Twenty adds that each use the one before twice cost 20, but 2^20 as a tree. Square 0..65536. MOD by d where x's ends share a quotient and the axis is shorter than d. Shift by 33. Call with an argument outside the limits." },
     .{ .file = "191_movement_on_ranges.zig", .hint = "Each case is one line of tinygrad's apply_movement_op: add the offset; route through perm; drop the leading ranges; subtract the offset and AND in the check; flatten, then unflatten." },
     .{ .file = "192_rangeify_walk.zig", .hint = "One consumer: take its ranges. Consumers that disagree: realize, with fresh ranges. A REDUCE's popped axes need fresh ranges in front of out." },
     .{ .file = "193_rangeify_lower.zig", .hint = "A realized value is read from its buffer with element(). A PAD's valid becomes a WHERE with 0. In kernel(), END the store over its loops, then AFTER the buffer on that END." },
@@ -282,6 +284,17 @@ const numbered = count: {
     break :count n;
 };
 
+/// The highest exercise number. It's less than `numbered`, because some
+/// exercises share a number: 190a and 190b are checked with -Dn=190.
+const last_number = last: {
+    @setEvalBranchQuota(100_000);
+    var n: usize = 0;
+    for (exercises) |ex| {
+        if (ex.file[0] != 'c') n = @max(n, std.fmt.parseInt(usize, ex.file[0..3], 10) catch unreachable);
+    }
+    break :last n;
+};
+
 pub fn build(b: *std.Build) void {
     const check = b.allocator.create(Check) catch @panic("OOM");
     check.* = .{
@@ -321,8 +334,8 @@ fn make(step: *std.Build.Step, options: std.Build.Step.MakeOptions) !void {
     const p = std.debug.print;
 
     if (check.only) |n| {
-        if (n == 0 or n > numbered) {
-            p("There is no exercise {d}. Pick 1 to {d}.\n", .{ n, numbered });
+        if (n == 0 or n > last_number) {
+            p("There is no exercise {d}. Pick 1 to {d}.\n", .{ n, last_number });
             std.process.exit(2);
         }
     }

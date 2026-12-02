@@ -15,9 +15,13 @@
 //                -7 DIV 2 = -4 and -7 MOD 2 = 1. C's / and % truncate
 //                instead (-3 and -1); tinygrad calls those TRUNCDIV and
 //                TRUNCMOD, and must turn one into the other when it renders
-//                C (158). x DIV 0 is 0 (tinygrad's floordiv), and MOD is
-//                defined from DIV: x MOD y = x - (x DIV y) * y. In C both
-//                would be undefined.
+//                C (158). MOD is defined from DIV: x MOD y is
+//                x - (x DIV y) * y. 10-411's spec says x DIV 0 is -1, so
+//                x MOD 0 is x. (tinygrad's floordiv gives 0 instead, which
+//                makes x MOD 0 x too.) In C both would be undefined.
+//   SHL          on an i32 shifts by y MOD 32, so 1 SHL 33 is 2. That's
+//                what x86's shift instruction does. (tinygrad shifts by y
+//                itself.)
 //   i32          wraps around: 2147483647 + 1 = -2147483648. Python ints
 //                never overflow, so tinygrad computes the exact answer and
 //                then keeps its low 32 bits (truncate in dtype.py, c_int32).
@@ -39,7 +43,8 @@
 //
 const std = @import("std");
 
-/// Python's //, and 0 for a zero divisor. (tinygrad.helpers.floordiv)
+/// Python's //, and -1 for a zero divisor, as 10-411 specifies it.
+/// (tinygrad.helpers.floordiv says 0.)
 fn floorDiv(x: i64, y: i64) i64 {
     ???; // write this function's body
 }
@@ -87,7 +92,7 @@ fn execAlu(op: Op, dtype: DType, s: []const f64) f64 {
         .mul => if (int_math) fromInt(toInt(s[0]) *% toInt(s[1])) else s[0] * s[1],
         .max => @max(s[0], s[1]),
         .xor => fromInt(toInt(s[0]) ^ toInt(s[1])),
-        .shl => fromInt(std.math.shl(i64, toInt(s[0]), toInt(s[1]))),
+        .shl => fromInt(std.math.shl(i64, toInt(s[0]), if (dtype == .i32) floorMod(toInt(s[1]), 32) else toInt(s[1]))),
         .div => fromInt(floorDiv(toInt(s[0]), toInt(s[1]))),
         .mod => fromInt(floorMod(toInt(s[0]), toInt(s[1]))),
         .cmplt => fromBool(s[0] < s[1]),
@@ -129,8 +134,10 @@ test "floor division, not C's" {
     }
 }
 
-test "dividing by zero is 0, so x MOD 0 is x" {
-    try t.expectEqual(0, floorDiv(7, 0));
+test "dividing by zero is -1, so x MOD 0 is x" {
+    try t.expectEqual(-1, floorDiv(7, 0));
+    try t.expectEqual(-1, floorDiv(-7, 0));
+    try t.expectEqual(-7, floorMod(-7, 0));
     try t.expectEqual(7, floorMod(7, 0));
 }
 
@@ -140,6 +147,8 @@ test "i32 wraps, weakint doesn't" {
     try t.expectEqual(0, execAlu(.mul, .i32, &.{ 65536, 65536 })); // 2^32
     try t.expectEqual(-2147483648, execAlu(.shl, .i32, &.{ 1, 31 }));
     try t.expectEqual(12, execAlu(.shl, .i32, &.{ 3, 2 }));
+    try t.expectEqual(2, execAlu(.shl, .i32, &.{ 1, 33 })); // by 33 MOD 32
+    try t.expectEqual(-2147483648, execAlu(.shl, .i32, &.{ 1, -1 })); // by 31
     try t.expectEqual(5, execAlu(.xor, .i32, &.{ 6, 3 }));
     try t.expectEqual(-4, execAlu(.div, .i32, &.{ -7, 2 }));
     try t.expectEqual(1, execAlu(.mod, .i32, &.{ -7, 2 }));

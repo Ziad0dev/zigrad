@@ -21,12 +21,12 @@ fn aluDType(op: Op, a: DType, b: DType) DType {
     ???;
 }
 
-/// (183) UIR's DIV, the way tinygrad defines it, zero divisor included.
+/// (183) UIR's DIV, the way 10-411 defines it, zero divisor included.
 fn floorDiv(x: i64, y: i64) i64 {
     ???;
 }
 
-/// (183) UIR's MOD, the way tinygrad defines it, zero divisor included.
+/// (183) UIR's MOD, the way 10-411 defines it, zero divisor included.
 fn floorMod(x: i64, y: i64) i64 {
     ???;
 }
@@ -83,8 +83,9 @@ test "floor division and modulo" {
     try t.expectEqual(3, floorDiv(7, 2));
     try t.expectEqual(-3, floorDiv(-6, 2)); // exact: nothing to round
     try t.expectEqual(0, floorMod(-6, 2));
-    try t.expectEqual(0, floorDiv(7, 0));
+    try t.expectEqual(-1, floorDiv(7, 0));
     try t.expectEqual(7, floorMod(7, 0));
+    try t.expectEqual(-7, floorMod(-7, 0));
 }
 
 test "what a comparison can be" {

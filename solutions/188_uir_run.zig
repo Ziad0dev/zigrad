@@ -1013,9 +1013,10 @@ fn dtypeOf(g: *Graph, op: Op, src: []const *const UOp, arg: Arg) Error!DType {
     }
 }
 
-/// Python's //, and 0 for a zero divisor. (tinygrad.helpers.floordiv)
+/// Python's //, and -1 for a zero divisor, as 10-411 specifies it.
+/// (tinygrad.helpers.floordiv says 0.)
 fn floorDiv(x: i64, y: i64) i64 {
-    if (y == 0) return 0;
+    if (y == 0) return -1;
     return @divFloor(x, y);
 }
 
@@ -1067,7 +1068,7 @@ fn execAlu(op: Op, dtype: DType, s: []const f64) f64 {
         .mul => if (int_math) fromInt(toInt(s[0]) *% toInt(s[1])) else s[0] * s[1],
         .max => @max(s[0], s[1]),
         .xor => fromInt(toInt(s[0]) ^ toInt(s[1])),
-        .shl => fromInt(std.math.shl(i64, toInt(s[0]), toInt(s[1]))),
+        .shl => fromInt(std.math.shl(i64, toInt(s[0]), if (dtype == .i32) floorMod(toInt(s[1]), 32) else toInt(s[1]))),
         .div => fromInt(floorDiv(toInt(s[0]), toInt(s[1]))),
         .mod => fromInt(floorMod(toInt(s[0]), toInt(s[1]))),
         .cmplt => fromBool(s[0] < s[1]),

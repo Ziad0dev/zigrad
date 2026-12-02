@@ -41,6 +41,7 @@ OK_FILE = pathlib.Path(__file__).parent / "mutants_ok.txt"
 # usually still right.
 SKIP = {
     "190_tests_due_monday": "its answers are tests, and many different tests are right",
+    "190b_week_one_tests": "its answers are tests, and many different tests are right",
 }
 FLAGS = re.compile(r"^// zig test flags: (.*)$", re.M)
 
