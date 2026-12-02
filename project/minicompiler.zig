@@ -18,6 +18,21 @@
 //!
 //! Then read project/README.md: it grows this, week by week, into the
 //! compiler of George Hotz's Compilers for Machine Learning course.
+//!
+//! It is NOT 10-411's spec, on purpose: it is small enough to read in one
+//! sitting. Where the two differ, Part V (181-200) and project/week1 follow
+//! the spec, and this file doesn't:
+//!
+//!   * f32 only. The spec starts with i32 and bool (floor DIV and MOD, i32
+//!     wraparound); f32 arrives in week 3.
+//!   * `sum` reduces the LAST axis and keeps it as size 1. The spec's
+//!     REDUCE pops LEADING axes (pop=k), and you PERMUTE an axis to the
+//!     front to reduce it.
+//!   * `expand` stretches size-1 axes, numpy style. The spec's EXPAND adds
+//!     new leading axes instead.
+//!   * `neg` is an op here. The spec has none: -x is MUL by -1.
+//!   * No hash-consing, no UIR text, no bounds, no CALLs: a graph of Node
+//!     structs, built by Zig code.
 
 const std = @import("std");
 
