@@ -248,6 +248,18 @@ test "a session" {
     );
 }
 
+test "the first file can be removed too" {
+    // The first file lives in slot 0: find() returns 0 for it, which is a
+    // file, not "no such file".
+    try expectSession("$ $ $ cat: no such file\n$ ",
+        \\put a x
+        \\rm a
+        \\cat a
+        \\exit
+        \\
+    );
+}
+
 test "names that share a beginning, a file replaced, and a full disk" {
     try expectSession(
         \\$ $ $ one
