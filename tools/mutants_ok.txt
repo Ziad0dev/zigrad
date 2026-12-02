@@ -162,3 +162,11 @@ c1_checkpoint_part_one | const n = @max(a.len, b.len); for (0..n) |k| { // k cou
 246_gradient_as_graph | try neg(g, try g.mul(try g.mul(u, ctx), u))
 246_gradient_as_graph | try g.add(d, p)
 251_resnet_block_inference | try g.add(x, z)
+#
+# 253/255: comparators of a sort whose elements never tie (distinct axes,
+# distinct strides), so > and >= order them the same:
+253_gpu_locals | a.axis >= b.axis
+255_gpu_shared_tiles | strideOf(c.g, c.e, a) >= strideOf(c.g, c.e, b)
+# 253: block sizes are products of 32, 16, 8, 4, 3 and 2, and 129 = 3 * 43
+# is none of them, so "<= 129" and "<= 128" accept the same blocks:
+253_gpu_locals | n % sz == 0 and block * sz <= 129
