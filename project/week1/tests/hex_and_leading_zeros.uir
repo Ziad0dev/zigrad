@@ -1,0 +1,2 @@
+%a = add 0xff 007
+%t = assert %a 262

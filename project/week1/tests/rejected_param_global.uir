@@ -1,0 +1,3 @@
+%x = param [] slot=0 dtype=i32 addrspace=GLOBAL
+%v = call %x 3
+%t = assert %v 3

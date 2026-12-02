@@ -1,0 +1,3 @@
+%x = param [] slot=0 dtype=bool addrspace=ALU
+%v = call %x 3
+%t = assert %v 3

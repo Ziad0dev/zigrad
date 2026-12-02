@@ -1,0 +1,2 @@
+%m = mod 7 -2
+%t = assert %m -1

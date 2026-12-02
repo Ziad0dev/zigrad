@@ -1,0 +1,6 @@
+# %y is the same node as %s, so it's reachable too
+%x = param [] slot=0 dtype=i32 addrspace=ALU
+%s = add %x %x
+%y = add %x %x
+%v = call %y 3
+%t = assert %v 6

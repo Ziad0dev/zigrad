@@ -83,7 +83,7 @@ const Lower = struct {
         const g = lw.g;
         switch (x.op) {
             .constant => return x,
-            .buffer => return element(g, x, idx, x.shape),
+            .buffer, .@"extern" => return element(g, x, idx, x.shape),
             .stack => {
                 // pick a src by the leading index: a chain of WHEREs (tinygrad builds a tree)
                 var v = try lw.at(x.src[x.src.len - 1], idx[1..]);

@@ -52,7 +52,7 @@ fn keepBuffer(rf: *Rangeify, x: *const UOp) bool {
     while (stack.pop()) |u| {
         if (seen.contains(u)) continue;
         seen.put(u, {}) catch @panic("out of memory");
-        if (u != x and (u.op == .buffer or rf.realize.contains(u))) {
+        if (u != x and (u.op.isStorage() or rf.realize.contains(u))) {
             buffers.put(u, {}) catch @panic("out of memory");
             continue;
         }
@@ -64,7 +64,7 @@ fn keepBuffer(rf: *Rangeify, x: *const UOp) bool {
     // a reduce that reads a buffer is a whole loop: don't redo it per element
     for (reduces.items) |r| {
         for (toposort(g, r, false)) |u| {
-            if (⟪u != x and (u.op == .buffer or rf.realize.contains(u))|||???⟫) return true;
+            if (⟪u != x and (u.op.isStorage() or rf.realize.contains(u))|||???⟫) return true;
         }
     }
     return false;
@@ -103,7 +103,7 @@ fn toCall(g: *Graph, kernel: *const UOp) Error!*const UOp {
     kernelNodes(g, kernel, &seen, &nodes);
     for (nodes.items) |u| {
         switch (u.op) {
-            .buffer, .alloc => {
+            .buffer, .@"extern", .alloc => {
                 if (slot_of.contains(u)) continue;
                 const slot: u32 = @intCast(args.items.len);
                 slot_of.put(u, slot) catch @panic("out of memory");

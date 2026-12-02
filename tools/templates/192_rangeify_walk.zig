@@ -98,7 +98,7 @@ const Rangeify = struct {
             i -= 1;
             const x = order[i];
             switch (x.op) {
-                .sink, .constant, .buffer, .param => continue, // no loops of their own
+                .sink, .constant, .buffer, .@"extern", .param => continue, // no loops of their own
                 else => {},
             }
             const users = if (consumers.get(x)) |c| c.items else &.{};

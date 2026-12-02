@@ -1,0 +1,3 @@
+# floor, not C's truncation: -7 / 2 is -4
+%q = div -7 2
+%t = assert %q -4

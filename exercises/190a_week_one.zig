@@ -86,8 +86,9 @@
 //
 //     zig run solutions/190a_week_one.zig -- project/week1/tests/*.uir
 //
-// project/week1/ has a test suite and a grader that works with any
-// compiler, in any language.
+// project/week1/ has a test suite, and a grader that works with any
+// compiler, in any language: project/week1/grade.sh ./compile. The last
+// test below runs this compiler over that suite.
 //
 // YOUR TASK: spot "%x =" in the lexer, fit bounds to their dtype, the MOD
 // and SHL bounds, WHERE with a known condition, the INDEX check, the scope
@@ -99,7 +100,19 @@ pub const Outcome = enum { MATCH, MISMATCH, REJECTED, OVERBUDGET };
 
 /// Bugs that 190b plants in this compiler, one at a time. `.none` is the
 /// compiler as the spec describes it. Ignore this until 190b.
-pub const Bug = enum { none, div_zero_is_zero, cost_per_use, wrapped_bounds, loose_mod, shl_no_mod, unchecked_limits };
+pub const Bug = enum {
+    none,
+    div_zero_is_zero,
+    cost_per_use,
+    wrapped_bounds,
+    loose_mod,
+    shl_no_mod,
+    unchecked_limits,
+    trunc_div,
+    index_off_by_one,
+    scope_enters_calls,
+    count_repeats,
+};
 
 const max_bytes = 4096;
 const max_nodes = 100;
@@ -137,6 +150,8 @@ const Graph = struct {
     alloc: std.mem.Allocator,
     /// Every node, in the order they were made, so srcs come first.
     nodes: std.ArrayList(*UOp) = .empty,
+    /// How many nodes the parser asked for, repeats included (190b's bug).
+    asked: usize = 0,
     bug: Bug = .none,
     /// Why the file was rejected, for the tests' error messages.
     why: []const u8 = "",
@@ -149,6 +164,7 @@ const Graph = struct {
     /// The node (op, src, arg), made only if it doesn't exist yet. A
     /// linear search is fine under 100 nodes. 182 hashes.
     fn make(g: *Graph, op: Op, src: []const *UOp, arg: Arg) Error!*UOp {
+        g.asked += 1;
         for (g.nodes.items) |u| {
             if (u.op == op and std.mem.eql(*UOp, u.src, src) and std.meta.eql(u.arg, arg)) return u;
         }
@@ -571,7 +587,7 @@ fn check(g: *Graph, u: *UOp) Error!void {
             for (s[1..], s[0].shape[0..k]) |i, n| {
                 try requireValue(g, i);
                 if (i.dtype != .i32 or i.shape.len != 0) return g.reject("an index is a scalar i32");
-                const axis: i64 = n;
+                const last: i64 = if (g.bug == .index_off_by_one) n else @as(i64, n) - 1;
                 if (???) return g.reject("an index can fall outside its axis");
             }
             u.dtype = s[0].dtype;
@@ -637,7 +653,7 @@ fn reach(g: *Graph, root: *UOp, enter_calls: bool) Error![]*UOp {
 fn checkCall(g: *Graph, c: *UOp) Error!void {
     const args = c.src[1..];
     var by_slot = std.AutoHashMap(u32, *UOp).init(g.alloc);
-    for (try reach(g, c.src[0], false)) |p| {
+    for (try reach(g, c.src[0], g.bug == .scope_enters_calls)) |p| {
         if (p.op != .param) continue;
         const slot = p.arg.param.slot;
         if (by_slot.get(slot)) |other| if (other != p) return g.reject("a function has one PARAM per slot");
@@ -728,8 +744,8 @@ fn alu(g: *Graph, u: *const UOp, x: i64, y: i64, z: i64) i64 {
         .mul => x * y,
         .max => @max(x, y),
         .xor => x ^ y,
-        .div => if (g.bug == .div_zero_is_zero and y == 0) 0 else floorDiv(x, y),
-        .mod => floorMod(x, y),
+        .div => if (g.bug == .div_zero_is_zero and y == 0) 0 else if (g.bug == .trunc_div and y != 0) @divTrunc(x, y) else floorDiv(x, y),
+        .mod => if (g.bug == .trunc_div and y != 0) @rem(x, y) else floorMod(x, y),
         .shl => shiftLeft(x, if (g.bug == .shl_no_mod) y else shiftAmount(y)),
         .cmplt => @intFromBool(x < y),
         .where => if (x != 0) y else z,
@@ -789,7 +805,8 @@ fn run(g: *Graph, text: []const u8) Error!Outcome {
     const root = try parse(g, text);
     var edges: usize = 0;
     for (g.nodes.items) |u| edges += u.src.len;
-    if (g.nodes.items.len >= max_nodes or edges >= max_edges) return .OVERBUDGET;
+    const nodes = if (g.bug == .count_repeats) g.asked else g.nodes.items.len;
+    if (nodes >= max_nodes or edges >= max_edges) return .OVERBUDGET;
     try validate(g, root);
     if (try programCost(g, root) >= budget) return .OVERBUDGET;
     var top = Frame{ .args = &.{}, .memo = .init(g.alloc) };
@@ -1272,4 +1289,29 @@ test "the expected outcome is in the file's name" {
     try t.expectEqual(.MISMATCH, expectedOutcome("mismatch_x.uir"));
     try t.expectEqual(.OVERBUDGET, expectedOutcome("a/overbudget_x.uir"));
     try t.expectEqual(.MATCH, expectedOutcome("rejected/x.uir")); // the file's name, not the folder's
+}
+
+test "project/week1's test suite: each file gets the outcome its name says" {
+    const io = t.io;
+    // (run from the repository's root, as zig build and tools/verify.sh do)
+    var dir = std.Io.Dir.cwd().openDir(io, "project/week1/tests", .{ .iterate = true }) catch return error.SkipZigTest;
+    defer dir.close(io);
+    var files = dir.iterate();
+    var count: usize = 0;
+    while (try files.next(io)) |entry| {
+        if (!std.mem.endsWith(u8, entry.name, ".uir")) continue;
+        const text = try dir.readFileAlloc(io, entry.name, t.allocator, .limited(1 << 20));
+        defer t.allocator.free(text);
+        const want = expectedOutcome(entry.name);
+        var why: [128]u8 = undefined;
+        const got = try compile(t.allocator, text, .none, &why);
+        if (got != want) {
+            std.debug.print("\n{s}: expected {s}, got {s}", .{ entry.name, @tagName(want), @tagName(got) });
+            if (got == .REJECTED) std.debug.print(" ({s})", .{std.mem.sliceTo(&why, 0)});
+            std.debug.print("\n", .{});
+            return error.WrongOutcome;
+        }
+        count += 1;
+    }
+    try t.expect(count >= 40);
 }

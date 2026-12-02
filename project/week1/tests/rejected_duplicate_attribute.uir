@@ -1,0 +1,2 @@
+%c = cast 1 dtype=bool dtype=bool
+%t = assert %c true

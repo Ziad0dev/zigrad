@@ -1,0 +1,4 @@
+# unused arguments are allowed, and reachable through the CALL
+%x = param [] slot=0 dtype=i32 addrspace=ALU
+%v = call %x 4 99
+%t = assert %v 4

@@ -5,13 +5,14 @@
 // every compiler must pass, whatever language it's written in. So the
 // course fixes one plain-text format for UOp programs, "UIR", and
 // tinygrad reads and writes the same format (tinygrad/uop/uir.py, added in
-// November 2026 to be "studentgrad compatible"). Week 3's example:
+// November 2026 to be "studentgrad compatible"). Week 3's example, as
+// 10-411.com has it on December 2, 2026:
 //
-//     %buf   = buffer 3 slot=0 dtype=i32
+//     %buf   = extern 3 slot=0 dtype=f32
 //     %i     = range 3 slot=0
-//     %write = store (index %buf %i) %i
+//     %write = store (index %buf %i) (cast %i dtype=f32)
 //     %done  = end %write %i
-//     %test  = assert (after %buf %done) [0 1 2]
+//     %test  = assert (after %buf %done) [0.0 1.0 2.0]
 //
 // One line per UOp: `%name = op srcs key=value`. Srcs come first, then
 // args. A value is
@@ -25,7 +26,10 @@
 //       %y = ... }        out, and its value is its last line
 //
 // and right after the `=` the op can go without parentheses. The value
-// of the whole program is its last line. A # starts a comment.
+// of the whole program is its last line. A # starts a comment. The args
+// here are slot=, dtype=, addrspace= (GLOBAL or ALU: week 1's scalar
+// PARAMs say addrspace=ALU), op= and pop=. Week 1's own, stricter
+// grammar, with PARAM limits as a second src, is 190a's.
 //
 // Parsing builds UOps with the constructors of 182, so everything is
 // hash-consed and type-checked as it's read: `add [1 2 3] 4` fails right
@@ -117,8 +121,8 @@ fn literal(g: *Graph, text: []const u8) ?*const UOp {
     return g.float(std.fmt.parseFloat(f64, text) catch return null);
 }
 
-/// key=value args. tinygrad has more (name, addrspace, device, ...).
-const Args = struct { slot: ?i64 = null, dtype: ?DType = null, op: ?Op = null, pop: ?i64 = null };
+/// key=value args. tinygrad has more (name, device, axis, ...).
+const Args = struct { slot: ?i64 = null, dtype: ?DType = null, op: ?Op = null, pop: ?i64 = null, space: ?AddrSpace = null };
 
 const Names = std.StringHashMap(?*const UOp);
 
@@ -235,6 +239,9 @@ const Parser = struct {
         } else if (std.mem.eql(u8, key, "dtype")) {
             if (args.dtype != null) return p.g.fail("an arg was given twice");
             args.dtype = std.meta.stringToEnum(DType, v) orelse return p.g.fail("unknown dtype");
+        } else if (std.mem.eql(u8, key, "addrspace")) {
+            if (args.space != null) return p.g.fail("an arg was given twice");
+            args.space = std.meta.stringToEnum(AddrSpace, v) orelse return p.g.fail("unknown addrspace");
         } else if (std.mem.eql(u8, key, "op")) {
             if (args.op != null) return p.g.fail("an arg was given twice");
             args.op = std.meta.stringToEnum(Op, v) orelse return p.g.fail("unknown op");
@@ -244,30 +251,34 @@ const Parser = struct {
     fn build(p: *Parser, op: Op, srcs: []const *const UOp, args: Args) Error!*const UOp {
         const g = p.g;
         const arg: Arg = switch (op) {
-            .buffer, .param, .alloc => blk: {
+            .buffer, .@"extern", .param, .alloc => blk: {
                 if (srcs.len != 1) return g.fail("a buffer has one src: its shape");
                 const slot = args.slot orelse return g.fail("a buffer needs slot=");
                 const dtype = args.dtype orelse return g.fail("a buffer needs dtype=");
                 if (args.op != null or args.pop != null) return g.fail("unknown arg");
-                break :blk .{ .param = .{ .slot = std.math.cast(u32, slot) orelse return g.fail("slot= out of range"), .dtype = dtype } };
+                break :blk .{ .param = .{
+                    .slot = std.math.cast(u32, slot) orelse return g.fail("slot= out of range"),
+                    .dtype = dtype,
+                    .space = args.space orelse .GLOBAL,
+                } };
             },
             .range => blk: {
                 const slot = args.slot orelse return g.fail("a range needs slot=");
-                if (args.dtype != null or args.op != null or args.pop != null) return g.fail("unknown arg");
+                if (args.dtype != null or args.op != null or args.pop != null or args.space != null) return g.fail("unknown arg");
                 break :blk .{ .int = slot };
             },
             .reduce => blk: {
                 const rop = args.op orelse return g.fail("a reduce needs op=");
-                if (args.slot != null or args.dtype != null) return g.fail("unknown arg");
+                if (args.slot != null or args.dtype != null or args.space != null) return g.fail("unknown arg");
                 break :blk .{ .reduce = .{ .op = rop, .pop = std.math.cast(u32, args.pop orelse 0) orelse return g.fail("pop= out of range") } };
             },
-            .cast => blk: {
+            .cast, .bitcast => blk: {
                 const dtype = args.dtype orelse return g.fail("a cast needs dtype=");
-                if (args.slot != null or args.op != null or args.pop != null) return g.fail("unknown arg");
+                if (args.slot != null or args.op != null or args.pop != null or args.space != null) return g.fail("unknown arg");
                 break :blk .{ .dtype = dtype };
             },
             else => blk: {
-                if (args.slot != null or args.dtype != null or args.op != null or args.pop != null) return g.fail("unknown arg");
+                if (args.slot != null or args.dtype != null or args.op != null or args.pop != null or args.space != null) return g.fail("unknown arg");
                 break :blk .none;
             },
         };
@@ -316,24 +327,25 @@ test "10-411's five weekly examples" {
     try t.expect(w1 == try g.assertEq(try g.add(g.int(2), g.int(3)), g.int(5)));
 
     const w2 = try parseLines(&g,
-        \\%buf = buffer [] slot=0 dtype=i32
+        \\%buf = extern [] slot=0 dtype=i32
         \\%write = store %buf 7
         \\%ready = after %buf %write
         \\%value = load %ready
         \\%test = assert %value 7
     );
     try t.expectEqual(5, w2.len);
-    try t.expect(w2[0] == g.buffer(0, .i32, null));
+    try t.expect(w2[0] == g.externBuf(0, .i32, null));
     try t.expectEqual(.load, w2[3].op);
 
     const w3 = try parseLines(&g,
-        \\%buf = buffer 3 slot=0 dtype=i32
+        \\%buf = extern 3 slot=0 dtype=f32
         \\%i = range 3 slot=0
-        \\%write = store (index %buf %i) %i
+        \\%write = store (index %buf %i) (cast %i dtype=f32)
         \\%done = end %write %i
-        \\%test = assert (after %buf %done) [0 1 2]
+        \\%test = assert (after %buf %done) [0.0 1.0 2.0]
     );
-    try t.expect(w3[2] == try g.store(try g.index(w3[0], &.{w3[1]}), w3[1]));
+    try t.expect(w3[0] == g.externBuf(0, .f32, 3));
+    try t.expect(w3[2] == try g.store(try g.index(w3[0], &.{w3[1]}), try g.cast(w3[1], .f32)));
     try t.expectEqualSlices(usize, &.{3}, w3[4].src[1].shape);
 
     const w4 = try parseUir(&g,
@@ -349,6 +361,31 @@ test "10-411's five weekly examples" {
         \\%test = assert (index %transposed 1 0) 2
     );
     try t.expectEqual(.index, w5.src[0].op);
+}
+
+test "week 1's first example, and addrspace=" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    var g = Graph.init(arena.allocator());
+    // from 10-411.com/assignments/week1.pdf
+    const lines = try parseLines(&g,
+        \\%x = param [] slot=0 dtype=i32 addrspace=ALU
+        \\%s = add %x %x
+        \\%v = call %s 3
+        \\%t = assert %v 6
+    );
+    const x = lines[0];
+    try t.expectEqual(Param{ .slot = 0, .dtype = .i32, .space = .ALU }, x.arg.param);
+    try t.expect(lines[3] == try g.assertEq(try g.call(try g.add(x, x), &.{g.int(3)}), g.int(6)));
+    // GLOBAL is the default, so leaving it out or writing it is the same UOp,
+    // and a different one from the ALU PARAM
+    const global = try parseUir(&g, "%x = param [] slot=0 dtype=i32");
+    try t.expect(global == try parseUir(&g, "%x = param [] slot=0 dtype=i32 addrspace=GLOBAL"));
+    try t.expect(global != x);
+    try t.expect(global == g.param(0, .i32, null));
+    // a BITCAST takes dtype=, like a CAST
+    const b = try parseUir(&g, "%b = bitcast 1.0 dtype=i32");
+    try t.expect(b == try g.bitcast(g.float(1), .i32));
 }
 
 test "the gist's matmul header, and tinygrad's studentgrad test" {
@@ -406,6 +443,13 @@ test "errors, like tinygrad's" {
         "%x = add [] 1", //                  [] has no value to add
         "%x = buffer 3 slot=-1 dtype=i32", // a slot can't be negative
         "%x = reduce [1 2] op=add pop=-1", // nor a pop
+        "%x = param [] slot=0 dtype=i32 addrspace=REG", // week 2 has GLOBAL and ALU
+        "%x = add 1 2 addrspace=ALU", //        only buffers and PARAMs live somewhere
+        "%x = range 3 slot=0 addrspace=ALU",
+        "%x = reduce [1 2] op=add addrspace=ALU",
+        "%x = cast 1 dtype=i32 addrspace=ALU",
+        "%x = param [] slot=0 dtype=i32 addrspace=ALU addrspace=ALU",
+        "%x = bitcast true dtype=i32", //       BITCAST is between f32 and i32
     };
     for (bad) |text| {
         if (parseUir(&g, text)) |_| {

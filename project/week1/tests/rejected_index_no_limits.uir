@@ -1,0 +1,5 @@
+# with no limits, the PARAM's bounds are all of i32
+%i = param [] slot=0 dtype=i32 addrspace=ALU
+%v = index [10 20 30] %i
+%c = call %v 1
+%t = assert %c 20

@@ -1,0 +1,2 @@
+%a = add 1 -0x1
+%t = assert %a 0

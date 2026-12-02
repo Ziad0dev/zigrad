@@ -1,0 +1,6 @@
+# [5, 8] MOD 5 has one floor quotient, so it's [0, 3]
+%x = param [] [5 8] slot=0 dtype=i32 addrspace=ALU
+%m = mod %x 5
+%v = index [10 20 30 40] %m
+%c = call %v 7
+%t = assert %c 30

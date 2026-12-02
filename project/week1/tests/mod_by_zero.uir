@@ -1,0 +1,3 @@
+# x MOD 0 is x
+%m = mod -7 0
+%t = assert %m -7

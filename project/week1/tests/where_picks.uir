@@ -1,0 +1,3 @@
+%p = cmplt 2 1
+%w = where %p 10 20
+%t = assert %w 20

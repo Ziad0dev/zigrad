@@ -38,12 +38,20 @@
 // takes `size` elements starting at `offset`.
 //
 // Buffers are flat: a BUFFER's shape is () or (n,). More axes come from a
-// RESHAPE of one.
+// RESHAPE of one. 10-411's tests get their memory as an EXTERN instead,
+// `extern 3 slot=0 dtype=f32`: memory handed in from outside at slot 0,
+// the way a C function gets a pointer argument, where a BUFFER is memory
+// the program owns. To a UOp they're the same kind of thing, with the
+// same shape rules. (tinygrad added Ops.EXTERN on November 16, 2026, after
+// the commit this course pins, as "storage from outside an exported
+// function".)
 //
 // ALU ops need equal shapes. (tinygrad itself also accepts numpy-style
 // broadcasting unless DISALLOW_BROADCAST=1. 10-411 makes you write the
 // EXPAND, so we do too.) Their dtype is the least upper bound of their
-// srcs' (181), except that comparisons give bool.
+// srcs' (181), except that comparisons give bool. BITCAST keeps a value's
+// 32 bits and reads them as the other dtype, f32 to i32 or back (10-411
+// adds it in week 3, with f32 itself).
 //
 // YOUR TASK: finish shapeOf() and dtypeOf(). The UOp struct, the
 // constructors and the hash-consing are done.
@@ -56,6 +64,7 @@ const Op = enum {
     param, //    an input of a CALL. arg: slot and dtype. src[0]: its shape
     call, //     src[0] is the body, src[1..] are the arguments
     buffer, //   memory that outlives everything. arg: slot and dtype. src[0]: its shape
+    @"extern", // memory handed in from outside, like a C pointer argument. arg as BUFFER's
     alloc, //    memory that lives inside one call, like C's `float a[10]`
     range, //    a loop counter 0, 1, ..., src[0] - 1. arg: its slot (its name)
     end, //      closes the ranges src[1..] around src[0]
@@ -65,6 +74,7 @@ const Op = enum {
     load,
     store, //    writes src[1] into src[0]
     cast,
+    bitcast, //  the same 32 bits, read as another dtype: f32 <-> i32
     recip,
     add,
     mul,
@@ -88,9 +98,13 @@ const Op = enum {
 
     fn isAlu(op: Op) bool {
         return switch (op) {
-            .cast, .recip, .add, .mul, .max, .xor, .shl, .div, .mod, .cmplt, .cmpne, .where => true,
+            .cast, .bitcast, .recip, .add, .mul, .max, .xor, .shl, .div, .mod, .cmplt, .cmpne, .where => true,
             else => false,
         };
+    }
+    /// Memory that a program reads and writes, but doesn't make itself.
+    fn isStorage(op: Op) bool {
+        return op == .buffer or op == .@"extern";
     }
     fn isMovement(op: Op) bool {
         return switch (op) {
@@ -100,7 +114,11 @@ const Op = enum {
     }
 };
 
-const Param = struct { slot: u32, dtype: DType };
+/// Where a PARAM or a buffer lives: GLOBAL memory, or the ALU, as a plain
+/// value (a scalar argument). 10-411 names these in week 2; tinygrad's
+/// AddrSpace also has LOCAL and REG. tinygrad's default is GLOBAL.
+const AddrSpace = enum { GLOBAL, ALU };
+const Param = struct { slot: u32, dtype: DType, space: AddrSpace = .GLOBAL };
 const Reduce = struct { op: Op, pop: u32 };
 
 const Arg = union(enum) {
@@ -142,7 +160,7 @@ fn argBits(a: Arg) u64 {
         .float => |v| @bitCast(v), // by bits: -0.0 and 0.0 are different literals
         .boolean => |v| @intFromBool(v),
         .dtype => |d| @intFromEnum(d),
-        .param => |p| @as(u64, p.slot) << 8 | @intFromEnum(p.dtype),
+        .param => |p| @as(u64, p.slot) << 9 | @as(u64, @intFromEnum(p.space)) << 8 | @intFromEnum(p.dtype),
         .reduce => |r| @as(u64, r.pop) << 8 | @intFromEnum(r.op),
     };
 }
@@ -187,7 +205,7 @@ const Graph = struct {
     fn checkSrcs(g: *Graph, op: Op, src: []const *const UOp) Error!void {
         const ok = switch (op) {
             .constant => src.len == 0,
-            .param, .buffer, .alloc, .range, .cast, .recip, .load => src.len == 1,
+            .param, .buffer, .@"extern", .alloc, .range, .cast, .bitcast, .recip, .load => src.len == 1,
             .add, .mul, .max, .xor, .shl, .div, .mod, .cmplt, .cmpne, .store, .assert, .reshape, .expand, .permute => src.len == 2,
             .where, .pad, .shrink => src.len == 3,
             .index, .after, .end, .stage, .call, .reduce => src.len >= 1,
@@ -247,6 +265,10 @@ const Graph = struct {
     fn buffer(g: *Graph, slot: u32, dtype: DType, size: ?usize) *const UOp {
         const shape: []const usize = if (size) |n| &.{n} else &.{};
         return g.new(.buffer, &.{g.ints(shape)}, .{ .param = .{ .slot = slot, .dtype = dtype } }) catch unreachable;
+    }
+    fn externBuf(g: *Graph, slot: u32, dtype: DType, size: ?usize) *const UOp {
+        const shape: []const usize = if (size) |n| &.{n} else &.{};
+        return g.new(.@"extern", &.{g.ints(shape)}, .{ .param = .{ .slot = slot, .dtype = dtype } }) catch unreachable;
     }
     fn param(g: *Graph, slot: u32, dtype: DType, size: ?usize) *const UOp {
         const shape: []const usize = if (size) |n| &.{n} else &.{};
@@ -309,6 +331,9 @@ const Graph = struct {
     fn cast(g: *Graph, x: *const UOp, dtype: DType) Error!*const UOp {
         return g.new(.cast, &.{x}, .{ .dtype = dtype });
     }
+    fn bitcast(g: *Graph, x: *const UOp, dtype: DType) Error!*const UOp {
+        return g.new(.bitcast, &.{x}, .{ .dtype = dtype });
+    }
 
     // ── movement and reduce ──
     fn reshape(g: *Graph, x: *const UOp, shape: []const usize) Error!*const UOp {
@@ -366,7 +391,7 @@ fn visit(g: *Graph, u: *const UOp, enter_calls: bool, seen: *std.AutoHashMap(*co
 fn shapeOf(g: *Graph, op: Op, src: []const *const UOp, arg: Arg) Error![]const usize {
     switch (op) {
         .constant, .range, .sink, .assert => return &.{},
-        .param, .buffer, .alloc => {
+        .param, .buffer, .@"extern", .alloc => {
             const s = try g.asInts(src[0]);
             if (s.len > 1) return g.fail("buffers are flat: their shape is () or (n,)");
             return s;
@@ -394,7 +419,7 @@ fn shapeOf(g: *Graph, op: Op, src: []const *const UOp, arg: Arg) Error![]const u
             }
             return src[0].shape;
         },
-        .cast, .recip, .load, .store, .after, .end, .call => return src[0].shape,
+        .cast, .bitcast, .recip, .load, .store, .after, .end, .call => return src[0].shape,
         .reshape => {
             const s = try g.asInts(src[1]);
             if (prod(s) != prod(src[0].shape)) return g.fail("RESHAPE can't change the number of elements");
@@ -448,9 +473,17 @@ fn dtypeOf(g: *Graph, op: Op, src: []const *const UOp, arg: Arg) Error!DType {
             .boolean => .bool,
             else => unreachable,
         },
-        .param, .buffer, .alloc => return arg.param.dtype,
+        .param, .buffer, .@"extern", .alloc => return arg.param.dtype,
         .range => return .weakint,
         .cast => return arg.dtype,
+        .bitcast => {
+            // 32 bits in, 32 bits out. A weak literal is committed first (181),
+            // so bitcast 1.0 dtype=i32 reads the bits of the f32 1.0.
+            const from = commit(src[0].dtype);
+            if ((from != .i32 and from != .f32) or (arg.dtype != .i32 and arg.dtype != .f32))
+                return g.fail("BITCAST is between f32 and i32");
+            return arg.dtype;
+        },
         .cmplt, .cmpne => return ⟪.bool|||???⟫,
         .where => {
             if (src[0].dtype != .bool) return g.fail("WHERE's condition must be a bool");
@@ -501,9 +534,15 @@ test "10-411's examples, weeks 1 to 5" {
     var g = Graph.init(arena.allocator());
     // week 1: add 2 3
     try expectShape(&.{}, try g.add(g.int(2), g.int(3)));
-    // week 2: buffer [] is a scalar, buffer 3 has 3 elements
-    try expectShape(&.{}, g.buffer(0, .i32, null));
-    try expectShape(&.{3}, g.buffer(0, .i32, 3));
+    // week 2: extern [] is a scalar, extern 3 has 3 elements
+    try expectShape(&.{}, g.externBuf(0, .i32, null));
+    try expectShape(&.{3}, g.externBuf(0, .f32, 3));
+    try t.expect(g.externBuf(0, .f32, 3) != g.buffer(0, .f32, 3)); // a different op
+    // week 3: store (index %buf %i) (cast %i dtype=f32)
+    const i = g.range(3, 0);
+    const w = try g.store(try g.index(g.externBuf(0, .f32, 3), &.{i}), try g.cast(i, .f32));
+    try t.expectEqual(.void, w.dtype);
+    try expectShape(&.{3}, try g.after(g.externBuf(0, .f32, 3), &.{try g.end(w, &.{i})}));
     // week 4: add [1 2 3] (expand 1 3), then reduce op=add pop=1
     const values = try g.add(g.ints(&.{ 1, 2, 3 }), try g.expand(g.int(1), &.{3}));
     try expectShape(&.{3}, values);
@@ -562,6 +601,10 @@ test "dtypes" {
     try t.expectEqual(.weakfloat, (try g.alu(.recip, &.{g.int(4)})).dtype);
     try t.expectEqual(.f32, (try g.alu(.recip, &.{i})).dtype);
     try t.expectEqual(.weakint, g.range(10, 0).dtype);
+    try t.expectEqual(.i32, (try g.bitcast(g.float(1), .i32)).dtype); // 1.0 is committed to f32 first
+    try t.expectEqual(.f32, (try g.bitcast(i, .f32)).dtype);
+    try t.expectEqual(.i32, (try g.bitcast(i, .i32)).dtype);
+    try expectShape(&.{3}, try g.bitcast(g.externBuf(0, .f32, 3), .i32));
     try t.expectEqual(.void, (try g.store(g.buffer(0, .i32, null), g.int(7))).dtype);
 }
 
@@ -580,6 +623,8 @@ test "what the spec rejects" {
     try t.expectError(error.Spec, g.index(x, &.{g.float(1)}));
     try t.expectError(error.Spec, g.where(g.int(1), g.int(2), g.int(3)));
     try t.expectError(error.Spec, g.alu(.div, &.{ g.float(1), g.int(2) }));
+    try t.expectError(error.Spec, g.bitcast(g.boolean(true), .i32)); // f32 and i32 only
+    try t.expectError(error.Spec, g.bitcast(g.int(1), .bool));
     try t.expectError(error.Spec, g.new(.buffer, &.{g.ints(&.{ 2, 3 })}, .{ .param = .{ .slot = 0, .dtype = .f32 } }));
     try t.expectEqualStrings("buffers are flat: their shape is () or (n,)", g.why);
 }

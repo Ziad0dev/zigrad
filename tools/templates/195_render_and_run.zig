@@ -93,6 +93,14 @@ const CRender = struct {
                 try r.expr(u.src[0]);
                 try w.writeAll(if (u.dtype == .bool) " != 0)" else ")");
             },
+            .bitcast => {
+                // the same 32 bits: a memcpy, which C compilers turn into a
+                // plain register move. (*(int *)&x would break C's aliasing rules.)
+                if (commit(u.src[0].dtype) == u.dtype) return r.expr(u.src[0]);
+                try w.writeAll(if (u.dtype == .f32) "i2f(" else "f2i(");
+                try r.expr(u.src[0]);
+                try w.writeAll(")");
+            },
             .recip => {
                 try w.writeAll("(1.0f / ");
                 try r.expr(u.src[0]);
@@ -244,6 +252,8 @@ const c_helpers =
     \\static inline int imod(int a, int b) { return a - idiv(a, b) * b; }
     \\static inline float fmax2(float a, float b) { return a > b ? a : b; }
     \\static inline int imax2(int a, int b) { return a > b ? a : b; }
+    \\static inline int f2i(float x) { int i; __builtin_memcpy(&i, &x, 4); return i; }
+    \\static inline float i2f(int i) { float x; __builtin_memcpy(&x, &i, 4); return x; }
     \\
 ;
 
@@ -386,6 +396,34 @@ test "bools in C follow the spec, not C" {
     const b = try g.cast(x, .bool);
     try r.expr(try g.add(b, b)); // a cast to bool is x != 0, and bool ADD is OR (183)
     try t.expectEqualStrings("((p0[0] != 0) | (p0[0] != 0))", out.written());
+}
+
+test "BITCAST, compiled: the same bits as the interpreter's" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    var g = Graph.init(arena.allocator());
+    const x = g.buffer(0, .f32, 4);
+    // bits out, add one to them (the next float up), and back
+    const y = try g.bitcast(try g.add(try g.bitcast(x, .i32), try g.expand(g.int(1), &.{4})), .f32);
+    const data = [4]f64{ 1.0, 0.5, 0.0, 3.5 };
+    var it = Interp.init(&g);
+    @memcpy(it.storage(x), &data);
+    const want = try it.eval(y);
+
+    const s = try schedule(&g, &.{y});
+    var src: std.Io.Writer.Allocating = .init(g.alloc);
+    try renderC(&g, s.calls[0].src[0], &src.writer);
+    try t.expect(std.mem.indexOf(u8, src.written(), "i2f((f2i(p1[r0]) + 1))") != null);
+    var rn: Runner = .{ .g = &g, .tmp = t.tmpDir(.{}), .arrays = .init(g.alloc) };
+    defer rn.deinit();
+    for (rn.array(x), data) |*a, v| a.* = @floatCast(v);
+    try rn.run(s.calls);
+    const got = rn.array(s.lower.filled.get(y).?.src[0]);
+    for (want.data, got, data) |w, v, d| {
+        try t.expectEqual(@as(f32, @floatCast(w)), v); // exactly, bit for bit
+        try t.expect(v > d); // the next float up
+    }
+    try t.expectEqual(std.math.floatTrueMin(f32), got[2]); // 0's next is the smallest denormal
 }
 
 test "float constants C can read" {

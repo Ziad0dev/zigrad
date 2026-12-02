@@ -1,0 +1,8 @@
+# a cast of [1, 5] to bool is always true: [1, 1]
+%x = param [] [1 5] slot=0 dtype=i32 addrspace=ALU
+%b = cast %x dtype=bool
+%i = cast %b dtype=i32
+%j = add %i -1
+%v = index [7] %j
+%c = call %v 5
+%t = assert %c 7

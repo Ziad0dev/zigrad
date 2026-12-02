@@ -107,13 +107,13 @@ fn bounds(u: *const UOp) [2]f64 {
     }
 }
 
-/// The buffer an INDEX reads or writes, if it's one: BUFFER, PARAM or
-/// ALLOC, possibly behind AFTERs.
+/// The buffer an INDEX reads or writes, if it's one: BUFFER, EXTERN,
+/// PARAM or ALLOC, possibly behind AFTERs.
 fn memoryOf(u: *const UOp) ?*const UOp {
     var m = u;
     while (m.op == .after) m = m.src[0];
     return switch (m.op) {
-        .buffer, .param, .alloc => m,
+        .buffer, .@"extern", .param, .alloc => m,
         else => null,
     };
 }

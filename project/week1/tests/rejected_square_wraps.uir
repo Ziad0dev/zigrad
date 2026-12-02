@@ -1,0 +1,6 @@
+# 65536 squared wraps, so x*x could be anything
+%x = param [] [0 65536] slot=0 dtype=i32 addrspace=ALU
+%s = mul %x %x
+%v = index [7] %s
+%c = call %v 0
+%t = assert %c 7

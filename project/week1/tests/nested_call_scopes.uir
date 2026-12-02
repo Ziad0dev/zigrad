@@ -1,0 +1,9 @@
+# the inner CALL binds its own slot 0, a bool; the outer slot 0 is an i32.
+# A scope walk that enters CALL bodies sees two slot-0 PARAMs.
+%b = param [] slot=0 dtype=bool addrspace=ALU
+%n = cast %b dtype=i32
+%inner = call %n true
+%x = param [] slot=0 dtype=i32 addrspace=ALU
+%s = add %x %inner
+%v = call %s 4
+%t = assert %v 5

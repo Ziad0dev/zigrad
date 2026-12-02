@@ -32,6 +32,14 @@
 //     shl_no_mod          SHL shifts by y itself, not y MOD 32
 //     unchecked_limits    a CALL's arguments are never checked against
 //                         the PARAM's limits
+//     trunc_div           DIV and MOD truncate toward zero, like C's /
+//                         and %, instead of flooring
+//     index_off_by_one    an index is checked against [0, n], not
+//                         [0, n - 1]
+//     scope_enters_calls  finding a CALL's PARAMs walks into the bodies of
+//                         the CALLs inside it, and finds theirs too
+//     count_repeats       the node limit counts every node the file asks
+//                         for, so a literal used twice counts twice
 //
 // Bugs like to hide. x MOD 0 is x on both compilers, because MOD is
 // defined from DIV and 0 times anything is 0. A program that shares no
@@ -39,12 +47,21 @@
 // come out negative, so the file is rejected anyway. When x already
 // lies in [0, d - 1], MOD gives x and the loose rule doesn't matter.
 // A shift by less than 32 doesn't care about MOD 32. An argument that
-// fits its limits passes with or without the check. Your test has to
-// reach the case where the bug shows.
+// fits its limits passes with or without the check. Floor and truncation
+// agree unless exactly one side is negative. A literal index past the end
+// is caught anyway, when it runs: the off-by-one check only matters for a
+// PARAM whose limits reach exactly n. A nested CALL whose PARAMs match the
+// outer ones (same slot, same dtype) looks fine either way. And a file
+// that never repeats a node has the same count both ways. Your test has
+// to reach the case where the bug shows.
 //
-// YOUR TASK: write six tests, a name and a file each, one to catch each
+// That's ten bugs, so ten tests: one Monday's worth. Every one of them is
+// a bug a real student compiler has. project/week1/tests has more, one
+// file per edge case, and grade.sh runs any compiler over them.
+//
+// YOUR TASK: write ten tests, a name and a file each, one to catch each
 // bug. Each must pass on the real compiler. The limits apply, so keep
-// each file under 100 nodes.
+// each file under 100 nodes (or exactly at it, for the last one).
 //
 const std = @import("std");
 
@@ -131,6 +148,51 @@ const unchecked_limits_test: Test = .{ .name = "rejected_argument_past_limit.uir
 const unchecked_limits_test: Test = ???;
 //⟫
 
+//⟪
+const trunc_div_test: Test = .{ .name = "div_floor_negative.uir", .text =
+    \\%q = div -7 2
+    \\%t = assert %q -4
+};
+//|||
+const trunc_div_test: Test = ???;
+//⟫
+
+//⟪
+const index_off_by_one_test: Test = .{ .name = "rejected_index_limit_one_past_end.uir", .text =
+    \\%i = param [] [0 3] slot=0 dtype=i32 addrspace=ALU
+    \\%v = index [10 20 30] %i
+    \\%c = call %v 1
+    \\%t = assert %c 20
+};
+//|||
+const index_off_by_one_test: Test = ???;
+//⟫
+
+//⟪
+const scope_enters_calls_test: Test = .{ .name = "nested_call_scopes.uir", .text =
+    \\%b = param [] slot=0 dtype=bool addrspace=ALU
+    \\%n = cast %b dtype=i32
+    \\%inner = call %n true
+    \\%x = param [] slot=0 dtype=i32 addrspace=ALU
+    \\%s = add %x %inner
+    \\%v = call %s 4
+    \\%t = assert %v 5
+};
+//|||
+const scope_enters_calls_test: Test = ???;
+//⟫
+
+//⟪
+const count_repeats_test: Test = .{ .name = "repeated_literals.uir", .text =
+    \\%s = [1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1]
+    \\%u = [1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1]
+    \\%v = index %s 49
+    \\%t = assert %v 1
+};
+//|||
+const count_repeats_test: Test = ???;
+//⟫
+
 fn outcomeWith(text: []const u8, bug: Bug) !Outcome {
     return compile(std.testing.allocator, text, bug, null);
 }
@@ -157,6 +219,10 @@ test "the bugs hide: each of these passes on its buggy compiler" {
         .{ .loose_mod, "%x = param [] [0 9] slot=0 dtype=i32 addrspace=ALU\n%m = mod %x 4\n%v = index [10 20 30 40] %m\n%c = call %v 6\n%t = assert %c 30" },
         .{ .shl_no_mod, "%s = shl 1 31\n%t = assert %s -2147483648" },
         .{ .unchecked_limits, "%x = param [] [0 2] slot=0 dtype=i32 addrspace=ALU\n%y = add %x 1\n%c = call %y 2\n%t = assert %c 3" },
+        .{ .trunc_div, "%q = div -8 2\n%t = assert %q -4" },
+        .{ .index_off_by_one, "%v = index [10 20 30] 3\n%t = assert %v 30" },
+        .{ .scope_enters_calls, "%x = param [] slot=0 dtype=i32 addrspace=ALU\n%d = add %x %x\n%y = add %x 1\n%i = call %d %y\n%v = call %i 4\n%t = assert %v 10" },
+        .{ .count_repeats, "%s = add 1 2\n%t = assert %s 3" },
     };
     for (hiding) |h| {
         const right = try outcomeWith(h[1], .none);
@@ -186,6 +252,43 @@ test "catch SHL without MOD 32" {
 
 test "catch unchecked limits" {
     try expectCatches(unchecked_limits_test, .unchecked_limits);
+}
+
+test "catch C's division" {
+    try expectCatches(trunc_div_test, .trunc_div);
+}
+
+test "catch an index check off by one" {
+    try expectCatches(index_off_by_one_test, .index_off_by_one);
+}
+
+test "catch a scope walk that enters CALLs" {
+    try expectCatches(scope_enters_calls_test, .scope_enters_calls);
+}
+
+test "catch a node limit that counts repeats" {
+    try expectCatches(count_repeats_test, .count_repeats);
+}
+
+test "ten tests, ten different files" {
+    const all = [_]Test{ div_zero_test, cost_per_use_test, wrapped_bounds_test, loose_mod_test, shl_no_mod_test, unchecked_limits_test, trunc_div_test, index_off_by_one_test, scope_enters_calls_test, count_repeats_test };
+    for (all, 0..) |a, i| {
+        try std.testing.expect(std.mem.endsWith(u8, a.name, ".uir"));
+        for (all[i + 1 ..]) |b| try std.testing.expect(!std.mem.eql(u8, a.name, b.name));
+    }
+}
+
+test "every bug is caught by one of the ten, and the real compiler by none" {
+    const all = [_]Test{ div_zero_test, cost_per_use_test, wrapped_bounds_test, loose_mod_test, shl_no_mod_test, unchecked_limits_test, trunc_div_test, index_off_by_one_test, scope_enters_calls_test, count_repeats_test };
+    for (std.enums.values(Bug)) |bug| {
+        var caught = false;
+        for (all) |tst| {
+            const got = try outcomeWith(tst.text, bug);
+            if (bug == .none) try std.testing.expectEqual(expectedOutcome(tst.name), got);
+            if (got != expectedOutcome(tst.name)) caught = true;
+        }
+        try std.testing.expect(caught == (bug != .none));
+    }
 }
 
 // ─── Finished code from earlier exercises ─────────────────────────────

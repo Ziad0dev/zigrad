@@ -1,0 +1,2 @@
+%a = where 1 2 3
+%t = assert %a 2

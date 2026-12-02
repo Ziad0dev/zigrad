@@ -1,0 +1,5 @@
+# [0, 3] could be 3, past the end, though this call passes 1
+%i = param [] [0 3] slot=0 dtype=i32 addrspace=ALU
+%v = index [10 20 30] %i
+%c = call %v 1
+%t = assert %c 20

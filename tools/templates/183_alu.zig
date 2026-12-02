@@ -28,14 +28,24 @@
 //   bool         stays 0 or 1: true + true is true (an OR), true * false is
 //                false (an AND).
 //   RECIP        1/x, where 1/0 is inf (and 1/-0.0 is -inf), never an error.
+//   BITCAST      keeps the 32 bits and reads them as the other dtype:
+//                bitcast 1.0 dtype=i32 is 1065353216 (0x3f800000), and
+//                bitcast -2147483648 dtype=f32 is -0.0. C does it with a
+//                memcpy or a union; a pointer cast breaks C's aliasing rules.
 //   CMPLT, CMPNE give a bool. WHERE(c, a, b) is a if c, else b.
 //   CAST         to an int truncates toward zero, like C; to bool is x != 0.
+//
+// 10-411 adds these by week. Week 1 has bool and i32 only, and its CAST is
+// only between int and bool. Floats come in week 3 (the gist's revision of
+// November 25, 2026): f32, RECIP ("there's no recip before floats") and
+// BITCAST. tinygrad has them all at once, and so does this exercise.
 //
 // We keep every value as an f64. i32s and bools fit exactly, so one
 // representation does for all of them, and the dtype says how to read it.
 // Integer ops convert to i64 first, so nothing is lost on the way.
 //
-// YOUR TASK: floor division and modulo, the i32 wrap, and f32 rounding.
+// YOUR TASK: floor division and modulo, the i32 wrap, f32 rounding, and
+// BITCAST's two reinterpretations.
 //
 const std = @import("std");
 
@@ -113,6 +123,17 @@ fn castValue(x: f64, to: DType) f64 {
         .i32, .weakint => fit(to, @trunc(x)),
         else => fit(to, x),
     };
+}
+
+/// BITCAST x, an f32 or an i32 (a weak one is committed first, 181), to
+/// `to`: the same 32 bits, read as the other type. (182 has checked the
+/// dtypes.)
+fn bitcastValue(x: f64, from: DType, to: DType) f64 {
+    const bits: u32 = if (commit(from) == .f32)
+        ⟪@bitCast(@as(f32, @floatCast(x)))|||???⟫
+    else
+        @bitCast(@as(i32, @intCast(wrapI32(toInt(x)))));
+    return if (to == .f32) ⟪@as(f32, @bitCast(bits))|||???⟫ else fromInt(@as(i32, @bitCast(bits)));
 }
 //@end
 
@@ -193,6 +214,33 @@ test "casts" {
     try t.expectEqual(0, castValue(std.math.nan(f64), .i32));
     _ = castValue(std.math.inf(f64), .i32);
     _ = castValue(-1e300, .i32);
+}
+
+test "bitcasts keep the bits" {
+    try t.expectEqual(1065353216, bitcastValue(1.0, .f32, .i32)); // 0x3f800000
+    try t.expectEqual(-1073741824, bitcastValue(-2.0, .f32, .i32)); // 0xc0000000
+    try t.expectEqual(1065353216, bitcastValue(1.0, .weakfloat, .i32)); // committed to f32
+    try t.expectEqual(1.0, bitcastValue(1065353216, .i32, .f32));
+    try t.expectEqual(1.0, bitcastValue(1065353216, .weakint, .f32));
+    try t.expectEqual(std.math.inf(f64), bitcastValue(0x7f800000, .i32, .f32));
+    const minus_zero = bitcastValue(-2147483648, .i32, .f32);
+    try t.expect(minus_zero == 0 and std.math.signbit(minus_zero));
+    try t.expectEqual(-2147483648, bitcastValue(-0.0, .f32, .i32));
+    try t.expect(std.math.isNan(bitcastValue(-1, .i32, .f32))); // 0xffffffff is a NaN
+    // the smallest f32 there is, a denormal: just the lowest bit
+    try t.expectEqual(@as(f64, std.math.floatTrueMin(f32)), bitcastValue(1, .i32, .f32));
+    // to its own type, nothing changes
+    try t.expectEqual(7, bitcastValue(7, .i32, .i32));
+    try t.expectEqual(0.5, bitcastValue(0.5, .f32, .f32));
+    // there and back, for i32s that aren't NaN patterns
+    var prng = std.Random.DefaultPrng.init(411);
+    for (0..1000) |_| {
+        const i: i64 = prng.random().int(i32);
+        const f = bitcastValue(@floatFromInt(i), .i32, .f32);
+        if (std.math.isNan(f)) continue;
+        try t.expectEqual(@as(f64, @floatFromInt(i)), bitcastValue(f, .f32, .i32));
+        try t.expectEqual(@as(f64, @as(f32, @bitCast(@as(i32, @intCast(i))))), f);
+    }
 }
 
 // ─── Finished code from earlier exercises ─────────────────────────────

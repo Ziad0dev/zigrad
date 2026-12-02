@@ -1,0 +1,6 @@
+# stack 1 2 and [1 2] build the same node
+%s = stack 10 20 30
+%v = index [10 20 30] 2
+%w = index %s 2
+%a = add %v %w
+%t = assert %a 60
