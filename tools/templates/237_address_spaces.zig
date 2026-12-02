@@ -57,6 +57,7 @@
 //
 const std = @import("std");
 
+//@export vm_kernel
 /// flush_tlb(): make all 8 entries invalid. The registers (234), as
 /// words of `sys`: sys[16] is the index, sys[17] the virtual side, whose
 /// bit 0 is "valid".
@@ -264,6 +265,7 @@ const user_lib_c = libc_division ++ libc_strings ++
     \\int puts(char *s) { while (*s) putchar(*s++); return 0; }
     \\
 ++ libc_print_int;
+//@end
 
 const ta = std.testing.allocator;
 const expectEqual = std.testing.expectEqual;
