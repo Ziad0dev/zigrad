@@ -218,4 +218,10 @@ test "backprop agrees with the slope" {
     // running it twice gives the same grads, not double
     backward(&nodes);
     try t.expectEqual(16, nodes[0].grad);
+    // at (2, -1) relu's input is exactly 0: it has no slope there, and
+    // like PyTorch and tinygrad (031) we pass nothing through
+    var at_zero = example(2, -1);
+    forward(&at_zero);
+    backward(&at_zero);
+    try t.expectEqual(0, at_zero[1].grad);
 }

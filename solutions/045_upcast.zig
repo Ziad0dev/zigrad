@@ -23,10 +23,11 @@
 // tinygrad does this with its SPLIT optimization: it cuts a small
 // fixed-size loop off one loop dimension, and that small loop is fully
 // unrolled in the rendered code, often into vector types like float4.
-// The axis type of the new loop says which kind it is: UPCAST when it
-// is cut off an OUTPUT axis, UNROLL when it is cut off a REDUCE axis,
-// as here. Each has its own limit: "don't upcast more than 16" and
-// "don't unroll more than 32".
+// The new loop's axis type is UPCAST either way. Cut off an OUTPUT axis,
+// that's an upcast; cut off a REDUCE axis, as here, it's an unroll
+// (older tinygrad had a separate UNROLL for it). Each has its own limit,
+// in codegen/opt/postrange.py: "don't upcast more than 16" and "don't
+// unroll more than 32".
 //
 // Zig note: `x[i..][0..4]` is a pointer to 4 elements starting at i, and
 // `.*` loads them. An array of 4 floats coerces to @Vector(4, f32).

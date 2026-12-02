@@ -979,22 +979,29 @@ test "what the ALU ops compute" {
 
 /// A file that indexes [7] at cast(cast(x, bool), i32) - 1, with x in [lo hi]:
 /// it's safe only if the bool is surely true.
-fn surelyTrue(comptime lo: []const u8, comptime hi: []const u8) []const u8 {
+/// x in [lo hi], cast to bool and back, minus 1, indexes 1 element: the
+/// file is rejected unless the bool is surely true. It's called with `arg`;
+/// pick one that is nonzero, so the run itself would be fine and only the
+/// bounds can reject it.
+fn surelyTrue(comptime lo: []const u8, comptime hi: []const u8, comptime arg: []const u8) []const u8 {
     return "%x = param [] [" ++ lo ++ " " ++ hi ++ "] slot=0 dtype=i32 addrspace=ALU\n" ++
         \\%b = cast %x dtype=bool
         \\%i = cast %b dtype=i32
         \\%j = add %i -1
         \\%v = index [7] %j
         \\
-    ++ "%c = call %v " ++ hi ++ "\n%t = assert %c 7";
+    ++ "%c = call %v " ++ arg ++ "\n%t = assert %c 7";
 }
 
 test "bounds of a bool: [0, 0], [1, 1] or [0, 1]" {
-    try expectOutcome(.MATCH, surelyTrue("1", "5"));
-    try expectOutcome(.MATCH, surelyTrue("-3", "-1"));
-    try expectOutcome(.REJECTED, surelyTrue("-3", "0"));
-    try expectOutcome(.REJECTED, surelyTrue("0", "4"));
-    try expectOutcome(.REJECTED, surelyTrue("0", "0")); // surely false, and 0 - 1 is out
+    try expectOutcome(.MATCH, surelyTrue("1", "5", "5"));
+    try expectOutcome(.MATCH, surelyTrue("-3", "-1", "-1"));
+    // -3..0 and 0..4 can be zero, so they're rejected even when the call
+    // passes a value that isn't
+    try expectOutcome(.REJECTED, surelyTrue("-3", "0", "-3"));
+    try expectOutcome(.REJECTED, surelyTrue("-1", "0", "-1"));
+    try expectOutcome(.REJECTED, surelyTrue("0", "4", "4"));
+    try expectOutcome(.REJECTED, surelyTrue("0", "0", "0")); // surely false, and 0 - 1 is out
 }
 
 test "is this index safe? (the spec's example)" {
@@ -1047,7 +1054,8 @@ test "MOD bounds" {
     try expectOutcome(.MISMATCH, indexWith("5", "6", "%m = mod %x -4\n%e = add %m 5", "5"));
     // 0..6 MOD -4 has two quotients: -3..0. So + 3 fits, + 2 and + 4 don't
     try expectOutcome(.MISMATCH, indexWith("0", "6", "%m = mod %x -4\n%e = add %m 3", "5"));
-    try expectOutcome(.REJECTED, indexWith("0", "6", "%m = mod %x -4\n%e = add %m 2", "5"));
+    // (called with 4: 4 MOD -4 + 2 is 2, in range, so only the bounds reject it)
+    try expectOutcome(.REJECTED, indexWith("0", "6", "%m = mod %x -4\n%e = add %m 2", "4"));
     try expectOutcome(.REJECTED, indexWith("0", "6", "%m = mod %x -4\n%e = add %m 4", "5"));
     // MOD 0 is x; a divisor that varies gives anything
     try expectOutcome(.MISMATCH, indexWith("1", "3", "%e = mod %x 0", "2"));
@@ -1085,13 +1093,14 @@ test "WHERE bounds: a condition known for sure picks its side" {
         \\%c = call %v 2
         \\%t = assert %c 0
     );
-    // x < 2 could go either way: 0..100
+    // x < 2 could go either way: 0..100. (Called with 1, which takes the
+    // safe side: only the bounds reject it.)
     try expectOutcome(.REJECTED,
         \\%x = param [] [0 3] slot=0 dtype=i32 addrspace=ALU
         \\%p = cmplt %x 2
         \\%w = where %p %x 100
         \\%v = index [10 20 30 40] %w
-        \\%c = call %v 2
+        \\%c = call %v 1
         \\%t = assert %c 0
     );
     try expectOutcome(.REJECTED,

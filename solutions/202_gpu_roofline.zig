@@ -23,9 +23,9 @@
 // below does exactly that, with a stride you choose.
 //
 // (A transposed read pattern, out[i] = in[(i % 32) * (n / 32) + i / 32],
-// is much less bad than it looks on a GPU like this one: its 32 MB L2
-// cache keeps each sector around until the neighbouring warps read the
-// rest of it. A stride that never comes back has nowhere to hide.)
+// is much less bad than it looks on a recent GPU: its L2 cache, tens of
+// megabytes, keeps each sector around until the neighbouring warps read
+// the rest of it. A stride that never comes back has nowhere to hide.)
 //
 // That's why tinygrad maps the axis that walks memory to threadIdx.x (198).
 //
@@ -89,7 +89,7 @@ test "measure it" {
     defer t.allocator.free(fptx);
     var gpu = Gpu.open() catch return error.SkipZigTest;
 
-    const n: u32 = 1 << 23; // 8M floats out: 32 MB, as big as the L2 cache
+    const n: u32 = 1 << 23; // 8M floats out: 32 MB, as big as many GPUs' L2
     const stride: u32 = 8; //   so the strided input is 256 MB
     const host = try t.allocator.alloc(f32, n * stride);
     defer t.allocator.free(host);

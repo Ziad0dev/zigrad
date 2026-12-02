@@ -158,6 +158,17 @@ test "solve" {
     solve(&a2, &b2, 2);
     try t.expectApproxEqAbs(1, b2[0], 1e-9);
     try t.expectApproxEqAbs(1, b2[1], 1e-9);
+    // the same trap one column in, where only a pivot search that reads
+    // column `col` of every row below finds the big entry
+    var a4 = [_]f64{
+        1, 0,     0, 5,
+        0, 1e-20, 1, 0,
+        0, 1,     1, 0,
+        0, 0,     0, 1,
+    };
+    var b4 = [_]f64{ 6, 1, 2, 1 };
+    solve(&a4, &b4, 4);
+    for (b4) |got| try t.expectApproxEqAbs(1, got, 1e-9);
 }
 
 test "kl" {

@@ -23,6 +23,10 @@
 //
 // Add momentum and bias correction and you have Adam.
 //
+// ε (1e-8 here) is not decoration. When the gradients so far are tiny,
+// sqrt(G) is near 0 and the step would blow up; ε caps it. With g = 1e-8
+// on the first step, sqrt(G) = ε exactly, and the step is lr / 2.
+//
 // YOUR TASK: write both steps.
 //
 const std = @import("std");
@@ -68,6 +72,18 @@ test "RMSprop's steps settle at lr" {
     var last: f64 = 0;
     for (0..200) |_| last = o.step(&w, 1);
     try std.testing.expectApproxEqAbs(0.1, last, 1e-4);
+}
+
+test "epsilon keeps a tiny gradient's step bounded" {
+    var o: Adagrad = .{ .lr = 0.1 };
+    var w: f64 = 0;
+    // sqrt(G) = 1e-8 = ε: half of lr, not lr (and not infinity: note that
+    // expectApproxEqRel would accept infinity, so this checks absolutely)
+    try std.testing.expectApproxEqAbs(0.05, o.step(&w, 1e-8), 1e-12);
+    var r: RmsProp = .{ .lr = 0.1, .rho = 0 };
+    try std.testing.expectApproxEqAbs(0.05, r.step(&w, 1e-8), 1e-12);
+    var z: Adagrad = .{ .lr = 0.1 };
+    try std.testing.expectEqual(0, z.step(&w, 0)); // no gradient: no step, and no 0 / 0
 }
 
 test "both ignore the gradient's scale" {

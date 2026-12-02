@@ -33,8 +33,9 @@
 //     AFTER(buf, that END)                     (x, for its readers)
 //
 // That's tinygrad's bufferize_to_store, almost word for word:
-//   do_store = buf.index(idx).store(x.src[0]).end(*rngs)
-//   return buf.after(do_store)
+//   do_store = buf.index(idx).store(x.src[0].cast(dtype)).end(*rngs)
+//   return buf.after(do_store).cast(x.dtype)
+// (dtype is x's committed dtype; the last cast keeps readers' types.)
 //
 // Kernels are made in toposort order, so a kernel always comes after the
 // ones whose buffers it reads. And the result runs in 188's interpreter:

@@ -340,6 +340,28 @@ test "more pages than the TLB holds: the table remembers" {
     try expectEqualStrings("1266", out.output);
 }
 
+test "all 8 TLB entries are used" {
+    // A working set that fits in the TLB (the program's code and data,
+    // the stack, and four more pages) faults once per page, and then
+    // never again, however often it's read. A handler that left some
+    // entries unused would keep evicting pages it still needs.
+    const out = try bootWith(&.{
+        \\int *far = (int *)0x40008000;
+        \\int main() {
+        \\    for (int i = 0; i < 4; i++) far[i * 1024] = i;
+        \\    int sum = 0;
+        \\    int before = syscall(7);
+        \\    for (int round = 0; round < 3; round++)
+        \\        for (int i = 0; i < 4; i++) sum += far[i * 1024];
+        \\    int after = syscall(7);
+        \\    print_int(after - before); putchar(' '); print_int(sum);
+        \\    return 0;
+        \\}
+    });
+    defer ta.free(out.output);
+    try expectEqualStrings("0 18", out.output);
+}
+
 test "what a process can't reach kills it, and only it" {
     const out = try bootWith(&.{
         \\int main() {

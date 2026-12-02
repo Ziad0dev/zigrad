@@ -2,7 +2,7 @@
 
 The exercises rebuild tinygrad in Zig. This page is the other half: how to drive the real thing, in Python, and watch it do what you built. Do it alongside Part V, not after: every experiment below takes a minute, and seeing tinygrad print the kernel you just wrote by hand is the best check there is that you understood it.
 
-Everything here was checked against tinygrad's source and its own `docs/` at commit `411dd8d` (November 9, 2026), and the experiments and the training step below were run at that commit on `DEV=CPU` and on `DEV=CUDA:PTX` (an RTX 5060 Ti), from this repository's Nix shell. tinygrad changes weekly. When this page and the source disagree, the source wins; `docs/env_vars.md` in the tinygrad repo is the first place to look.
+Everything here was checked against tinygrad's source and its own `docs/` at commit `411dd8d` (November 9, 2026), and the experiments and the training step below were run at that commit on `DEV=CPU` and on `DEV=CUDA:PTX` (an NVIDIA GPU), from this repository's Nix shell. tinygrad changes weekly. When this page and the source disagree, the source wins; `docs/env_vars.md` in the tinygrad repo is the first place to look.
 
 ## Setup
 

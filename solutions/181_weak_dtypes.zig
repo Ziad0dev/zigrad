@@ -6,9 +6,10 @@
 // taught the ideas with small made-up IRs. Part V uses the real ones:
 // tinygrad's UOp with its real op names, its text format (UIR), the
 // rangeify scheduler, and its code generator. Each exercise names the
-// tinygrad file it mirrors, checked against tinygrad master in November
-// 2026. These exercises build on each other more than the earlier ones:
-// each uses the finished code of the ones before it.
+// tinygrad file it mirrors, checked against tinygrad at commit 411dd8d
+// (November 9, 2026), the one the dev shell pins (TINYGRAD.md). These
+// exercises build on each other more than the earlier ones: each uses the
+// finished code of the ones before it.
 //
 // ─── Exercise 181: weak types ─────────────────────────────────────────
 //
