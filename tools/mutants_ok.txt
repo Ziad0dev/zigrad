@@ -142,3 +142,11 @@ c1_checkpoint_part_one | const n = @max(a.len, b.len); for (0..n) |k| { // k cou
 240_shell | const shell_cat_rm = \\int cat(char *name) { \\ int i = find(name); \\ if (i < 0) return puts("cat: no such file\n"); \\ for (int k = 0; k < sizes[i]; k++) putchar(data[i * 256 + k]); \\ return 0; \\} \\int rm(char *name) { \\ int i = find(name); \\ if (i < 0) return puts("rm: no such file\n"); \\ used[i] = 0; \\ return 1; \\} \\ ;
 240_shell | const shell_cat_rm = \\int cat(char *name) { \\ int i = find(name); \\ if (i < 0) return puts("cat: no such file\n"); \\ for (int k = 0; k < sizes[i]; k++) putchar(data[i * 256 + k]); \\} \\int rm(char *name) { \\ int i = find(name); \\ if (i < 0) return puts("rm: no such file\n"); \\ used[i] = 0; \\ return 0; \\} \\ ;
 240_shell | const shell_cat_rm = \\int cat(char *name) { \\ int i = find(name); \\ if (i < 0) return puts("cat: no such file\n"); \\ for (int k = 0; k < sizes[i]; k++) putchar(data[i * 256 + k]); \\ return 1; \\} \\int rm(char *name) { \\ int i = find(name); \\ if (i < 0) return puts("rm: no such file\n"); \\ used[i] = 0; \\ return 0; \\} \\ ;
+#
+# 253/255: comparators of a sort whose elements never tie (distinct axes,
+# distinct strides), so > and >= order them the same:
+253_gpu_locals | a.axis >= b.axis
+255_gpu_shared_tiles | strideOf(c.g, c.e, a) >= strideOf(c.g, c.e, b)
+# 253: block sizes are products of 32, 16, 8, 4, 3 and 2, and 129 = 3 * 43
+# is none of them, so "<= 129" and "<= 128" accept the same blocks:
+253_gpu_locals | n % sz == 0 and block * sz <= 129
