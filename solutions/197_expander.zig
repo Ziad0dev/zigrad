@@ -2414,6 +2414,9 @@ const CRender = struct {
 
     fn reduceStmt(r: *CRender, red: *const UOp) std.Io.Writer.Error!void {
         const n = r.accs.count();
+        // claim the name now: a reduce inside this one, emitted below,
+        // must not get the same accumulator
+        r.accs.put(red, n) catch @panic("out of memory");
         const op = red.arg.reduce.op;
         // a vector reduce (197) has one accumulator per lane: an array
         const lanes = vectorLanes(r.g, red.src[0]);
@@ -2448,7 +2451,6 @@ const CRender = struct {
             try r.w.writeAll(if (op == .max) ");\n" else ";\n");
         }
         for (red.src[1..]) |_| try r.closeLoop();
-        r.accs.put(red, n) catch @panic("out of memory");
     }
 
     fn stmt(r: *CRender, u: *const UOp) std.Io.Writer.Error!void {

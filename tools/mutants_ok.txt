@@ -156,3 +156,9 @@ c1_checkpoint_part_one | const n = @max(a.len, b.len); for (0..n) |k| { // k cou
 240_shell | const shell_cat_rm = \\int cat(char *name) { \\ int i = find(name); \\ if (i < 0) return puts("cat: no such file\n"); \\ for (int k = 0; k < sizes[i]; k++) putchar(data[i * 256 + k]); \\} \\int rm(char *name) { \\ int i = find(name); \\ if (i < 0) return puts("rm: no such file\n"); \\ used[i] = 0; \\ return 0; \\} \\ ;
 240_shell | const shell_cat_rm = \\int cat(char *name) { \\ int i = find(name); \\ if (i < 0) return puts("cat: no such file\n"); \\ for (int k = 0; k < sizes[i]; k++) putchar(data[i * 256 + k]); \\ return 1; \\} \\int rm(char *name) { \\ int i = find(name); \\ if (i < 0) return puts("rm: no such file\n"); \\ used[i] = 0; \\ return 0; \\} \\ ;
 240_shell | const shell_cat_rm = \\int cat(char *name) { \\ int i = find(name); \\ if (i < 0) return puts("cat: no such file\n"); \\ for (int k = 0; k < sizes[i]; k++) putchar(data[i * 256 + k]); \\ return 0; \\} \\int rm(char *name) { \\ int i = find(name); \\ if (i < 0) return puts("rm: no such file\n"); \\ used[i] = 0; \\} \\ ;
+#
+# Part VIII autodiff: MUL and ADD of two floats commute exactly, so the
+# operands' order doesn't change the gradient:
+246_gradient_as_graph | try neg(g, try g.mul(try g.mul(u, ctx), u))
+246_gradient_as_graph | try g.add(d, p)
+251_resnet_block_inference | try g.add(x, z)
