@@ -273,6 +273,9 @@ const exercises = [_]Exercise{
     .{ .file = "244_dynamic_linking.zig", .hint = "The entry: `name:` then `ldr pc, .Lslot{n}`; `.Lslot{n}: .word .Lstub{n}`; `.Lstub{n}: mov r12, #{n}`; `swi {dynamic_swi}`. The dynamic linker: look the import's name up in library.image.symbols, board.write it into program.slot(n), and set cpu.r[PC] to it." },
     .{ .file = "245_browser.zig", .hint = "The path is rest[slash..]; the port is 80 unless given. The request: GET {path} HTTP/1.0, then Host: {host}, each ending in \\r\\n, then one more \\r\\n. The body follows the first \\r\\n\\r\\n. &#65; is parseInt of what follows the #. After an entity, carry on at semi + 1. A word moves to the next line when line_len + 1 + its length is more than the width." },
     .{ .file = "c7_checkpoint_part_seven.zig", .hint = "encodeImm: rotate the value LEFT by 2 * rotate until it fits 8 bits. Overflow: the result's sign differs from both inputs'. translate: the page is addr >> 12. checksum: fold while anything is above bit 15. seqBefore: the sign of a -% b." },
+    // ── Part VIII, chapter 48: multiple devices and sharding (sharding)
+    .{ .file = "260_sharded_uops.zig", .hint = "The whole tensor holds ndev blocks along the axis. subview's three steps are the header's worked examples: what is the split shape, which axis goes first, and what does the INDEX pop with? select replaces the device RANGE with what? An INDEX by a constant keeps how much of each indexed axis?" },
+    .{ .file = "261_shard_propagation.zig", .hint = "Every rule is in the header's table. A whole value only needs slicing when some src IS sharded. PERMUTE: where did the old axis go in perm (std.mem.indexOfScalar)? RESHAPE: what must the axes before the sharded one hold, and how is the new axis split? REDUCE: compare the axis with pop." },
 };
 
 /// How many of those are numbered exercises; the rest are checkpoints.
