@@ -273,6 +273,9 @@ const exercises = [_]Exercise{
     .{ .file = "244_dynamic_linking.zig", .hint = "The entry: `name:` then `ldr pc, .Lslot{n}`; `.Lslot{n}: .word .Lstub{n}`; `.Lstub{n}: mov r12, #{n}`; `swi {dynamic_swi}`. The dynamic linker: look the import's name up in library.image.symbols, board.write it into program.slot(n), and set cpu.r[PC] to it." },
     .{ .file = "245_browser.zig", .hint = "The path is rest[slash..]; the port is 80 unless given. The request: GET {path} HTTP/1.0, then Host: {host}, each ending in \\r\\n, then one more \\r\\n. The body follows the first \\r\\n\\r\\n. &#65; is parseInt of what follows the #. After an entity, carry on at semi + 1. A word moves to the next line when line_len + 1 + its length is more than the width." },
     .{ .file = "c7_checkpoint_part_seven.zig", .hint = "encodeImm: rotate the value LEFT by 2 * rotate until it fits 8 bits. Overflow: the result's sign differs from both inputs'. translate: the page is addr >> 12. checksum: fold while anything is above bit 15. seqBefore: the sign of a -% b." },
+    // ── Part VIII, chapter 48: autodiff and speed, 10-411 week 6 (autodiff)
+    .{ .file = "246_gradient_as_graph.zig", .hint = "Users come after what they use in the toposort, so walk it from its last element to its first. A src that already has a gradient gets the new one added to it. Each side of a MUL gets ctx times the OTHER side; RECIP reuses its own output u; WHERE sends ctx down the branch that was taken and 0 down the other; MAX's y side mirrors its x side." },
+    .{ .file = "247_movement_and_reduce_grads.zig", .hint = "The inverse permutation puts i at position p[i]. EXPAND's new leading axes are summed: a REDUCE add popping as many axes as it added. PAD and SHRINK undo each other with the same offsets and x's shape. REDUCE add's gradient is ctx spread over the popped axes; max multiplies that by mask / count." },
 };
 
 /// How many of those are numbered exercises; the rest are checkpoints.
