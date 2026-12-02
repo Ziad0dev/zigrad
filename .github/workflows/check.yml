@@ -6,40 +6,39 @@ on:
   schedule:
     - cron: "0 4 * * 1" # Mondays: mutation-test every exercise
 
+permissions:
+  contents: read
+
 jobs:
   exercises:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      # Actions are pinned to commits: a tag can be moved, a commit can't.
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           fetch-depth: 0 # mutation testing diffs against the base
-      - uses: mlugg/setup-zig@v2
+          persist-credentials: false
+      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
         with:
           version: 0.16.0
+      # Part VII simulates its Verilog in Icarus Verilog. If it can't be
+      # installed, those tests skip and the rest still runs. CI has no GPU,
+      # so Part VI's tests compile their kernels and skip the rest.
       - name: Icarus Verilog, for Part VII's hardware
-        run: sudo apt-get update && sudo apt-get install -y iverilog
-      - name: Every exercise fails, every solution passes and is zig fmt clean
-        run: tools/verify.sh
-      - name: Generated files are up to date
-        run: git diff --exit-code exercises hard solutions
-      - name: Every error points at a ??? hole
-        run: python3 tools/check_holes.py
-      - name: Every allowlisted mutant matches exactly one hole
-        run: python3 tools/check_allowlist.py
-      - name: The build runner passes on the solutions
-        run: zig build -Dsolutions
-      - name: The one-file example
-        run: zig test examples/tinygrad_in_one_file.zig
-      - name: The final project's compiler
-        run: zig test project/minicompiler.zig
-      - name: Formatting
-        run: zig fmt --check build.zig examples project
-      - name: Mutation testing, on the templates this change touches
-        if: github.event_name != 'schedule'
         run: |
-          base="${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || github.event.before }}"
+          sudo apt-get update && sudo apt-get install -y iverilog \
+            || echo "::warning::no iverilog: Part VII's hardware tests will skip"
+      # The whole suite, in the order tools/check_all.sh runs it: generated
+      # files up to date, verify.sh, check_holes, check_allowlist, the build
+      # runner on the solutions, the examples, formatting, then mutation
+      # testing: of what this change touches, or of everything on Mondays.
+      - name: tools/check_all.sh
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          if [ "$EVENT" = schedule ]; then exec tools/check_all.sh --mutate-all; fi
+          if [ "$EVENT" = pull_request ]; then base="origin/$BASE_REF"; else base="$BEFORE"; fi
           if ! git cat-file -e "${base}^{commit}" 2>/dev/null; then base=HEAD~1; fi
-          python3 tools/mutate.py --since "$base"
-      - name: Mutation testing, every exercise
-        if: github.event_name == 'schedule'
-        run: python3 tools/mutate.py
+          tools/check_all.sh --mutate-since "$base"
