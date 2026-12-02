@@ -652,7 +652,11 @@ fn select(b: *std.Build, check: *const Check, course: Course) Selection {
         var buf: [8]u8 = undefined;
         name = b.fmt("Part {s} ({s})", .{ toRoman(&buf, p), course.partTitle(p) });
     }
-    if (path) |pa| name = b.fmt("the path to {s}", .{pa.goal});
+    if (path) |pa| {
+        for (course.paths, 1..) |other, k| {
+            if (other.ranges.ptr == pa.ranges.ptr) name = b.fmt("path {d} ({s})", .{ k, pa.goal });
+        }
+    }
     if ((chapter != null and part != null) or (path != null and (chapter != null or part != null))) name = "that selection";
     return .{ .wanted = wanted, .name = name, .one = check.only != null or check.checkpoint != null, .count = count };
 }
