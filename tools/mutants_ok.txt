@@ -142,3 +142,12 @@ c1_checkpoint_part_one | const n = @max(a.len, b.len); for (0..n) |k| { // k cou
 240_shell | const shell_cat_rm = \\int cat(char *name) { \\ int i = find(name); \\ if (i < 0) return puts("cat: no such file\n"); \\ for (int k = 0; k < sizes[i]; k++) putchar(data[i * 256 + k]); \\ return 0; \\} \\int rm(char *name) { \\ int i = find(name); \\ if (i < 0) return puts("rm: no such file\n"); \\ used[i] = 0; \\ return 1; \\} \\ ;
 240_shell | const shell_cat_rm = \\int cat(char *name) { \\ int i = find(name); \\ if (i < 0) return puts("cat: no such file\n"); \\ for (int k = 0; k < sizes[i]; k++) putchar(data[i * 256 + k]); \\} \\int rm(char *name) { \\ int i = find(name); \\ if (i < 0) return puts("rm: no such file\n"); \\ used[i] = 0; \\ return 0; \\} \\ ;
 240_shell | const shell_cat_rm = \\int cat(char *name) { \\ int i = find(name); \\ if (i < 0) return puts("cat: no such file\n"); \\ for (int k = 0; k < sizes[i]; k++) putchar(data[i * 256 + k]); \\ return 1; \\} \\int rm(char *name) { \\ int i = find(name); \\ if (i < 0) return puts("rm: no such file\n"); \\ used[i] = 0; \\ return 0; \\} \\ ;
+#
+# A literal is never 0 (variables start at 1), so l > 0 and l >= 0 agree:
+265_dpll | if (l >= 0) v else -v
+265_dpll | if (last >= 0) 1 else -1
+#
+# XOR and AND are symmetric; hash-consing even gives the same gate:
+267_bitblast | o.* = c.xor(carry, xy); carry = c.or_(c.and_(x, y), c.and_(carry, xy));
+267_bitblast | o.* = c.xor(xy, carry); carry = c.or_(c.and_(y, x), c.and_(carry, xy));
+267_bitblast | o.* = c.xor(xy, carry); carry = c.or_(c.and_(x, y), c.and_(xy, carry));
